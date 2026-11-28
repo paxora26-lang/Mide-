@@ -525,4 +525,39 @@ export function resolveAppRoute(rawPathname: string): ResolvedAppRoute {
   return { type: 'not_found', path: normalized };
 }
 
+export const POPUP_COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+/**
+ * Determines whether the initial-entry pricing/guide popup should open.
+ * - Always opens when explicitly triggered via `forceOpen`.
+ * - Never auto-opens when disabled or when the visitor has already subscribed.
+ * - Auto-opens on initial visit (no prior timestamp) or once >= 24 hours have elapsed
+ *   since the last time the popup was shown/dismissed.
+ */
+export function shouldShowEntryPopup(params: {
+  enabled: boolean;
+  forceOpen: boolean;
+  subscribed: boolean;
+  lastShownAt: string | number | null | undefined;
+  nowMs?: number;
+  cooldownMs?: number;
+}): boolean {
+  if (params.forceOpen) return true;
+  if (!params.enabled) return false;
+  if (params.subscribed) return false;
+
+  const { lastShownAt } = params;
+  if (lastShownAt === null || lastShownAt === undefined || lastShownAt === '') {
+    return true;
+  }
+
+  const parsedMs =
+    typeof lastShownAt === 'number' ? lastShownAt : Date.parse(String(lastShownAt));
+  if (!Number.isFinite(parsedMs)) {
+    return true;
+  }
+
+  const nowMs = params.nowMs ?? Date.now();
+  const cooldownMs = params.cooldownMs ?? POPUP_COOLDOWN_MS;
+  return nowMs - parsedMs >= cooldownMs;
+}

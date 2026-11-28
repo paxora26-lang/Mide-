@@ -5759,7 +5759,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div>
                           <div className="text-xs font-extrabold">Email Capture Popup</div>
                           <div className="text-[11px] text-zinc-500">
-                            Shows studio guide & seasonal offer popup to visitors after scrolling
+                            Shows studio guide & pricing rates popup on initial entry (first visit or after 24 hours)
                           </div>
                         </div>
                         <button
@@ -5811,7 +5811,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             min={0}
                             max={120}
                             value={
-                              (settingsDraft || content.settings).email_capture_delay_seconds ?? 12
+                              (settingsDraft || content.settings).email_capture_delay_seconds ?? 1
                             }
                             onChange={(e) =>
                               setSettingsDraft({

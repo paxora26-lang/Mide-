@@ -21,6 +21,8 @@ import {
   normalizeThemePatch,
   selectPublishedContent,
   resolveAppRoute,
+  POPUP_COOLDOWN_MS,
+  shouldShowEntryPopup,
 } from './logic.js';
 import { PortfolioProjectSchema, SiteSettingsSchema, PackageSchema } from '../lib/schemas.js';
 import { INITIAL_CONTENT } from '../lib/initialData.js';
@@ -481,3 +483,78 @@ test('resolveAppRoute normalizes paths, matches valid routes, and returns explic
   });
 });
 
+test('shouldShowEntryPopup only opens on initial visit or after 24 hours', () => {
+  const now = Date.parse('2026-11-28T12:00:00.000Z');
+
+  // First-time visitor (no prior timestamp)
+  assert.equal(
+    shouldShowEntryPopup({
+      enabled: true,
+      forceOpen: false,
+      subscribed: false,
+      lastShownAt: null,
+      nowMs: now,
+    }),
+    true
+  );
+
+  // Returning visitor within 24 hours (e.g. 23h 59m ago) -> must NOT reopen
+  assert.equal(
+    shouldShowEntryPopup({
+      enabled: true,
+      forceOpen: false,
+      subscribed: false,
+      lastShownAt: new Date(now - POPUP_COOLDOWN_MS + 60_000).toISOString(),
+      nowMs: now,
+    }),
+    false
+  );
+
+  // Returning visitor at or past 24 hours -> eligible again
+  assert.equal(
+    shouldShowEntryPopup({
+      enabled: true,
+      forceOpen: false,
+      subscribed: false,
+      lastShownAt: new Date(now - POPUP_COOLDOWN_MS).toISOString(),
+      nowMs: now,
+    }),
+    true
+  );
+
+  // Already subscribed visitor -> never auto-opens even after 24h
+  assert.equal(
+    shouldShowEntryPopup({
+      enabled: true,
+      forceOpen: false,
+      subscribed: true,
+      lastShownAt: null,
+      nowMs: now,
+    }),
+    false
+  );
+
+  // Disabled in CMS -> never auto-opens
+  assert.equal(
+    shouldShowEntryPopup({
+      enabled: false,
+      forceOpen: false,
+      subscribed: false,
+      lastShownAt: null,
+      nowMs: now,
+    }),
+    false
+  );
+
+  // Explicit forceOpen button click -> always opens
+  assert.equal(
+    shouldShowEntryPopup({
+      enabled: false,
+      forceOpen: true,
+      subscribed: true,
+      lastShownAt: new Date(now - 1000).toISOString(),
+      nowMs: now,
+    }),
+    true
+  );
+});

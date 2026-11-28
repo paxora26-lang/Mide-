@@ -973,7 +973,7 @@
       "cta_text": "Select E-Commerce Pack",
       "order_index": 4,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-prod-2",
@@ -997,7 +997,7 @@
       "cta_text": "Select Styled Catalog",
       "order_index": 5,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-prod-3",
@@ -1021,7 +1021,7 @@
       "cta_text": "Select Packaging Line",
       "order_index": 6,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-fash-1",
@@ -1045,7 +1045,7 @@
       "cta_text": "Select Studio Lookbook",
       "order_index": 7,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-fash-2",
@@ -1069,7 +1069,7 @@
       "cta_text": "Select Editorial Campaign",
       "order_index": 8,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-fash-3",
@@ -1093,7 +1093,7 @@
       "cta_text": "Select Flagship Campaign",
       "order_index": 9,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-port-1",
@@ -1117,7 +1117,7 @@
       "cta_text": "Select Executive Session",
       "order_index": 10,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-port-2",
@@ -1141,7 +1141,7 @@
       "cta_text": "Select Brand Direction",
       "order_index": 11,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-port-3",
@@ -1165,7 +1165,7 @@
       "cta_text": "Select Team Production",
       "order_index": 12,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-wed-1",
@@ -1189,7 +1189,7 @@
       "cta_text": "Select Intimate Wedding",
       "order_index": 13,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-wed-2",
@@ -1213,7 +1213,7 @@
       "cta_text": "Select Signature Wedding",
       "order_index": 14,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-wed-3",
@@ -1237,7 +1237,7 @@
       "cta_text": "Select Destination Weekend",
       "order_index": 15,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-evt-1",
@@ -1261,7 +1261,7 @@
       "cta_text": "Select Launch Coverage",
       "order_index": 16,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-evt-2",
@@ -1285,7 +1285,7 @@
       "cta_text": "Select Full-Day Summit",
       "order_index": 17,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-evt-3",
@@ -1309,7 +1309,7 @@
       "cta_text": "Select Multi-Day Production",
       "order_index": 18,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-life-1",
@@ -1333,7 +1333,7 @@
       "cta_text": "Select Gastronomy Story",
       "order_index": 19,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-life-2",
@@ -1357,7 +1357,7 @@
       "cta_text": "Select Lifestyle Library",
       "order_index": 20,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     },
     {
       "id": "pkg-life-3",
@@ -1381,7 +1381,7 @@
       "cta_text": "Select Resort Production",
       "order_index": 21,
       "published": true,
-      "created_at": "2026-11-28T11:25:24.380Z"
+      "created_at": "2026-11-28T11:33:37.754Z"
     }
   ],
   "faqs": [

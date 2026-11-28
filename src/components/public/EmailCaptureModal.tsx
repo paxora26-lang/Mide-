@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { CheckCircle2, Mail, ShieldCheck } from 'lucide-react';
 import { useCMS } from '../../context/CMSContext';
 import { PhotographyInterest } from '../../types/database';
 import { setGlobalSelectedPackage } from './ChatWidget';
-import { normalizeNairaSymbol } from '../../utils/logic';
+import { normalizeNairaSymbol, shouldShowEntryPopup } from '../../utils/logic';
 import { Modal } from '../ui/Modal';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
@@ -11,6 +11,7 @@ import { Checkbox } from '../ui/Checkbox';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 
+const STORAGE_KEY_LAST_SHOWN = 'davi_studio_email_modal_last_shown_v2';
 const STORAGE_KEY_DISMISSED = 'davi_studio_email_modal_dismissed_v1';
 const STORAGE_KEY_SUBSCRIBED = 'davi_studio_email_subscribed_v1';
 
@@ -40,6 +41,7 @@ export const EmailCaptureModal: React.FC<EmailCaptureModalProps> = ({
     .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
 
   const [isOpen, setIsOpen] = useState(false);
+  const hasAutoTriggeredRef = useRef(false);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -70,7 +72,10 @@ export const EmailCaptureModal: React.FC<EmailCaptureModalProps> = ({
   }, [publishedPackages, packageInterest]);
 
   const isAutoCaptureEnabled = settings.email_capture_enabled !== false;
-  const captureDelayMs = Math.max(0, (settings.email_capture_delay_seconds ?? 12) * 1000);
+  const captureDelayMs =
+    settings.email_capture_delay_seconds !== undefined
+      ? Math.max(0, settings.email_capture_delay_seconds * 1000)
+      : 800;
 
   useEffect(() => {
     if (forceOpen) {
@@ -78,50 +83,67 @@ export const EmailCaptureModal: React.FC<EmailCaptureModalProps> = ({
       return;
     }
 
-    if (!isAutoCaptureEnabled) {
+    if (hasAutoTriggeredRef.current || !isAutoCaptureEnabled) {
       return;
     }
 
+    let subscribed = false;
+    let lastShownAt: string | null = null;
     try {
-      const alreadySubscribed = localStorage.getItem(STORAGE_KEY_SUBSCRIBED);
-      const alreadyDismissed = localStorage.getItem(STORAGE_KEY_DISMISSED);
-      if (alreadySubscribed || alreadyDismissed) return;
+      subscribed = Boolean(localStorage.getItem(STORAGE_KEY_SUBSCRIBED));
+      const storedLastShown = localStorage.getItem(STORAGE_KEY_LAST_SHOWN);
+      const storedLegacyDismissed = localStorage.getItem(STORAGE_KEY_DISMISSED);
+      if (storedLastShown && storedLegacyDismissed) {
+        const t1 = Date.parse(storedLastShown);
+        const t2 = Date.parse(storedLegacyDismissed);
+        lastShownAt =
+          Number.isFinite(t1) && Number.isFinite(t2)
+            ? t1 >= t2
+              ? storedLastShown
+              : storedLegacyDismissed
+            : storedLastShown;
+      } else {
+        lastShownAt = storedLastShown || storedLegacyDismissed;
+      }
     } catch {
       // Ignore storage access errors
     }
 
-    let elapsedReady = captureDelayMs === 0;
-    let hasScrolledPastHero = window.scrollY > 480;
+    const eligible = shouldShowEntryPopup({
+      enabled: isAutoCaptureEnabled,
+      forceOpen: false,
+      subscribed,
+      lastShownAt,
+    });
 
-    const maybeOpen = () => {
-      if (elapsedReady && hasScrolledPastHero) {
-        setIsOpen(true);
+    if (!eligible) {
+      hasAutoTriggeredRef.current = true;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (hasAutoTriggeredRef.current) return;
+      hasAutoTriggeredRef.current = true;
+      try {
+        localStorage.setItem(STORAGE_KEY_LAST_SHOWN, new Date().toISOString());
+      } catch {
+        // Ignore storage write errors
       }
-    };
-
-    const timer = setTimeout(() => {
-      elapsedReady = true;
-      maybeOpen();
+      setIsOpen(true);
     }, captureDelayMs);
 
-    const handleScroll = () => {
-      if (window.scrollY > 480) {
-        hasScrolledPastHero = true;
-        maybeOpen();
-      }
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
     return () => {
-      clearTimeout(timer);
-      window.removeEventListener('scroll', handleScroll);
+      window.clearTimeout(timer);
     };
   }, [forceOpen, isAutoCaptureEnabled, captureDelayMs]);
 
   const handleDismiss = () => {
     setIsOpen(false);
+    hasAutoTriggeredRef.current = true;
+    const nowIso = new Date().toISOString();
     try {
-      localStorage.setItem(STORAGE_KEY_DISMISSED, new Date().toISOString());
+      localStorage.setItem(STORAGE_KEY_LAST_SHOWN, nowIso);
+      localStorage.setItem(STORAGE_KEY_DISMISSED, nowIso);
     } catch {
       // Ignore
     }
