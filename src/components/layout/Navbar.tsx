@@ -10,6 +10,7 @@ import { sanitizeWhatsAppNumber } from '../../utils/logic';
 
 export interface NavbarProps {
   brandName?: string;
+  logoUrl?: string;
   availabilityStatus?: string;
   showAvailability?: boolean;
   ctaLabel?: string;
@@ -25,6 +26,7 @@ export interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({
   brandName = 'davi.arraes',
+  logoUrl = '',
   availabilityStatus = 'BOOKINGS OPEN · DEC',
   showAvailability = false,
   ctaLabel = 'Request a Quote',
@@ -38,7 +40,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenEmailGuide,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const { isScrolled } = useScrollProgress();
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoUrl]);
 
   const defaultLinks = [
     { label: 'Home', path: '/' },
@@ -106,13 +113,24 @@ export const Navbar: React.FC<NavbarProps> = ({
               : 'h-12 sm:h-16 bg-[#151813]/92 backdrop-blur-md border border-white/10 shadow-xl'
           }`}
         >
-          {/* Zone 1: Brand Wordmark */}
+          {/* Zone 1: Brand Logo or Wordmark */}
           <button
             type="button"
             onClick={() => handleLinkClick('/')}
+            aria-label={brandName}
+            data-testid="navbar-brand"
             className="text-[15px] sm:text-xl font-semibold text-[#F6F7F3] font-display hover:text-[#C5FF3D] transition-colors cursor-pointer whitespace-nowrap shrink-0 h-11 flex items-center"
           >
-            {brandName}
+            {logoUrl && !logoError ? (
+              <img
+                src={logoUrl}
+                alt={brandName}
+                onError={() => setLogoError(true)}
+                className="h-7 sm:h-8 w-auto max-w-[140px] sm:max-w-[180px] object-contain"
+              />
+            ) : (
+              brandName
+            )}
           </button>
 
           {/* Zone 2: Dynamic CMS Nav Links (Tablet & Desktop) */}
@@ -225,9 +243,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => handleLinkClick('/')}
+                  aria-label={brandName}
                   className="text-base font-semibold text-[#F6F7F3] font-display cursor-pointer h-11 flex items-center shrink-0"
                 >
-                  {brandName}
+                  {logoUrl && !logoError ? (
+                    <img
+                      src={logoUrl}
+                      alt={brandName}
+                      onError={() => setLogoError(true)}
+                      className="h-7 w-auto max-w-[140px] object-contain"
+                    />
+                  ) : (
+                    brandName
+                  )}
                 </button>
                 {showAvailability !== false && availabilityStatus && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#151813] border border-white/10 text-[11px] font-semibold text-[#C5FF3D] truncate">

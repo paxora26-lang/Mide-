@@ -2,7 +2,10 @@ import React from 'react';
 import { Mail, MessageSquare, Instagram, MapPin, ArrowUpRight } from 'lucide-react';
 import { SiteSettings, ProjectEnquiry } from '../../types/database';
 import { RevealText } from '../motion/RevealText';
-import { sanitizeWhatsAppNumber } from '../../utils/logic';
+import {
+  resolveStudioWhatsAppDisplay,
+  resolveStudioWhatsAppNumber,
+} from '../../utils/logic';
 
 export interface ContactSectionProps {
   settings: SiteSettings;
@@ -10,10 +13,8 @@ export interface ContactSectionProps {
 }
 
 export const ContactSection: React.FC<ContactSectionProps> = ({ settings }) => {
-  const displayWhatsapp = settings.contact_whatsapp || settings.whatsapp_number || '';
-  const cleanWhatsappDigits = sanitizeWhatsAppNumber(
-    settings.whatsapp_number || settings.chat_owner_whatsapp || settings.contact_whatsapp
-  );
+  const displayWhatsapp = resolveStudioWhatsAppDisplay(settings);
+  const cleanWhatsappDigits = resolveStudioWhatsAppNumber(settings);
   const cleanInstagramHandle = (settings.contact_instagram || '').replace(/^@+/, '');
   return (
     <section id="contact" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5">

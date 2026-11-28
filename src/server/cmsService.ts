@@ -38,8 +38,10 @@ import {
   resetSupabaseCircuitBreaker,
 } from './supabaseAdmin.js';
 import {
+  LEGACY_DEFAULT_WHATSAPP_DIGITS,
   normalizeSettingsPatch,
   normalizeThemePatch,
+  resolveStudioWhatsAppNumber,
   sanitizeWhatsAppNumber,
 } from '../utils/logic.js';
 
@@ -145,13 +147,63 @@ export class CMSDataService {
     whatsappNotificationsQueued: 0,
   };
 
+  private initialSyncPromise: Promise<void> = Promise.resolve();
+  private lastCloudSyncAt = 0;
+  private pendingCloudUpload: Promise<void> | null = null;
+
   constructor(customStorePath?: string) {
     this.persistPath = customStorePath || STORE_FILE;
     this.isDefaultStore = !customStorePath;
     this.state = this.loadFromDisk();
     if (this.isDefaultStore) {
-      this.syncWithSupabaseCloud().catch(() => {});
+      this.initialSyncPromise = this.syncWithSupabaseCloud().catch(() => {});
     }
+  }
+
+  /**
+   * Non-blocking helper for secondary Supabase table mirrors so CMS saves return
+   * immediately instead of stalling on slow or paused external origins.
+   */
+  private mirrorToSupabase(operation: () => PromiseLike<unknown>): void {
+    try {
+      Promise.resolve(operation()).catch(() => {});
+    } catch {
+      // Ignore secondary mirror failures; state snapshot + local disk remain authoritative
+    }
+  }
+
+  /**
+   * Ensures serverless runtimes hydrate the latest published snapshot from Supabase
+   * Storage so cold or parallel Lambda instances never serve stale seed data.
+   */
+  public async ensureFreshState(force: boolean = false): Promise<void> {
+    if (!this.isDefaultStore) return;
+    if (this.lastCloudSyncAt === 0) {
+      await Promise.race([
+        this.initialSyncPromise,
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+      return;
+    }
+    if (force || Date.now() - this.lastCloudSyncAt > 2500) {
+      await Promise.race([
+        this.syncWithSupabaseCloud(),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    }
+  }
+
+  /**
+   * On serverless runtimes, waits briefly for the authoritative state snapshot upload
+   * before finishing the HTTP response so edits persist across cold starts.
+   * On long-running Node servers, returns immediately (0ms) while syncing in background.
+   */
+  public async flushCloudPersistence(): Promise<void> {
+    if (!IS_SERVERLESS_RUNTIME || !this.pendingCloudUpload) return;
+    await Promise.race([
+      this.pendingCloudUpload,
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
   }
 
   private applyStateMigrations(parsed: Partial<CMSContentState>): {
@@ -219,6 +271,20 @@ export class CMSDataService {
       mergedSettings.about_show_stats = false;
     }
 
+    // Auto-heal WhatsApp numbers so legacy +55 defaults or corrupted 550... Nigerian numbers
+    // never override the studio's real configured WhatsApp number.
+    const resolvedWaDigits = resolveStudioWhatsAppNumber(mergedSettings);
+    if (
+      resolvedWaDigits &&
+      resolvedWaDigits !== LEGACY_DEFAULT_WHATSAPP_DIGITS &&
+      (mergedSettings.whatsapp_number !== resolvedWaDigits ||
+        mergedSettings.chat_owner_whatsapp !== resolvedWaDigits)
+    ) {
+      didMigrate = true;
+      mergedSettings.whatsapp_number = resolvedWaDigits;
+      mergedSettings.chat_owner_whatsapp = resolvedWaDigits;
+    }
+
     const upgradedState: CMSContentState = {
       ...base,
       ...parsed,
@@ -252,6 +318,7 @@ export class CMSDataService {
             ...remoteState,
           });
           this.state = upgradedState;
+          this.lastCloudSyncAt = Date.now();
           this.invalidatePublicCache();
           this.writeLocalFile(this.state);
           if (didMigrate) {
@@ -266,6 +333,7 @@ export class CMSDataService {
         }
       }
 
+      this.lastCloudSyncAt = Date.now();
       await sb.storage
         .from(privateBucket)
         .upload('cms-database-state.json', Buffer.from(JSON.stringify(this.state, null, 2)), {
@@ -273,6 +341,7 @@ export class CMSDataService {
           upsert: true,
         });
     } catch {
+      this.lastCloudSyncAt = Date.now();
       // Non-fatal fallback to local disk store
     }
   }
@@ -517,21 +586,24 @@ export class CMSDataService {
   private saveToDisk(nextState: CMSContentState = this.state): void {
     this.invalidatePublicCache();
     this.writeLocalFile(nextState);
+    this.lastCloudSyncAt = Date.now();
 
     if (this.isDefaultStore) {
       const sb = getSupabaseAdmin();
       if (sb) {
         const { privateBucket } = getSupabaseDiagnostics();
-        sb.storage
-          .from(privateBucket)
-          .upload('cms-database-state.json', Buffer.from(JSON.stringify(nextState, null, 2)), {
-            contentType: 'application/json',
-            upsert: true,
-          })
-          .then(
-            () => {},
-            () => {}
-          );
+        const serialized = JSON.stringify(nextState, null, 2);
+        this.pendingCloudUpload = Promise.resolve(
+          sb.storage
+            .from(privateBucket)
+            .upload('cms-database-state.json', Buffer.from(serialized), {
+              contentType: 'application/json',
+              upsert: true,
+            })
+        ).then(
+          () => {},
+          () => {}
+        );
       }
     }
   }
@@ -782,11 +854,7 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('site_settings').upsert(this.state.settings);
-      } catch {
-        // Authoritative state is already persisted to Supabase Storage & local store
-      }
+      this.mirrorToSupabase(() => sb.from('site_settings').upsert(this.state.settings));
     }
 
     this.recordAuditAndRevision({
@@ -798,6 +866,7 @@ export class CMSDataService {
       summary: 'Updated general site settings, CTAs, and SEO metadata',
     });
 
+    await this.flushCloudPersistence();
     return this.state.settings;
   }
 
@@ -810,11 +879,7 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('theme_settings').upsert(this.state.theme);
-      } catch {
-        // Non-fatal mirror error; storage snapshot remains authoritative
-      }
+      this.mirrorToSupabase(() => sb.from('theme_settings').upsert(this.state.theme));
     }
 
     this.recordAuditAndRevision({
@@ -826,6 +891,7 @@ export class CMSDataService {
       summary: 'Updated color palette, typography, and motion tokens',
     });
 
+    await this.flushCloudPersistence();
     return this.state.theme;
   }
 
@@ -871,6 +937,7 @@ export class CMSDataService {
       summary: `Navigation link saved: ${record.label}`,
     });
 
+    await this.flushCloudPersistence();
     return record;
   }
 
@@ -885,6 +952,7 @@ export class CMSDataService {
       recordId: id,
       summary: `Deleted navigation link: ${existing.label}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -920,8 +988,8 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('portfolio_projects').upsert({
+      this.mirrorToSupabase(() =>
+        sb.from('portfolio_projects').upsert({
           id: newItem.id,
           slug: newItem.slug,
           title: newItem.title,
@@ -938,10 +1006,8 @@ export class CMSDataService {
           published: newItem.published,
           featured: newItem.featured,
           order_index: newItem.order_index,
-        });
-      } catch {
-        // Non-fatal mirror error
-      }
+        })
+      );
     }
 
     this.recordAuditAndRevision({
@@ -953,6 +1019,7 @@ export class CMSDataService {
       summary: `Created project: ${newItem.title}`,
     });
 
+    await this.flushCloudPersistence();
     return newItem;
   }
 
@@ -980,8 +1047,8 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb
+      this.mirrorToSupabase(() =>
+        sb
           .from('portfolio_projects')
           .update({
             title: updated.title,
@@ -1000,10 +1067,8 @@ export class CMSDataService {
             featured: updated.featured,
             order_index: updated.order_index,
           })
-          .eq('id', id);
-      } catch {
-        // Non-fatal mirror error
-      }
+          .eq('id', id)
+      );
     }
 
     this.recordAuditAndRevision({
@@ -1015,6 +1080,7 @@ export class CMSDataService {
       summary: `Updated project: ${updated.title}`,
     });
 
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1026,11 +1092,7 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('portfolio_projects').delete().eq('id', id);
-      } catch {
-        // Non-fatal mirror error
-      }
+      this.mirrorToSupabase(() => sb.from('portfolio_projects').delete().eq('id', id));
     }
 
     this.recordAuditAndRevision({
@@ -1042,6 +1104,7 @@ export class CMSDataService {
       summary: `Deleted project: ${existing.title}`,
     });
 
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -1075,6 +1138,7 @@ export class CMSDataService {
       summary: `Created service: ${newItem.title}`,
     });
 
+    await this.flushCloudPersistence();
     return newItem;
   }
 
@@ -1093,6 +1157,7 @@ export class CMSDataService {
       summary: `Updated service: ${updated.title}`,
     });
 
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1108,6 +1173,7 @@ export class CMSDataService {
       snapshot: existing,
       summary: `Deleted service: ${existing.title}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -1143,6 +1209,7 @@ export class CMSDataService {
       summary: `Created package: ${newItem.name} (${newItem.category})`,
     });
 
+    await this.flushCloudPersistence();
     return newItem;
   }
 
@@ -1178,6 +1245,7 @@ export class CMSDataService {
       summary: `Updated package: ${updated.name}`,
     });
 
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1193,6 +1261,7 @@ export class CMSDataService {
       snapshot: existing,
       summary: `Deleted package: ${existing.name}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -1216,6 +1285,7 @@ export class CMSDataService {
       snapshot: newItem,
       summary: `Created FAQ: ${newItem.question}`,
     });
+    await this.flushCloudPersistence();
     return newItem;
   }
 
@@ -1232,6 +1302,7 @@ export class CMSDataService {
       snapshot: updated,
       summary: `Updated FAQ: ${updated.question}`,
     });
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1247,6 +1318,7 @@ export class CMSDataService {
       snapshot: existing,
       summary: `Deleted FAQ: ${existing.question}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -1284,6 +1356,7 @@ export class CMSDataService {
       snapshot: newItem,
       summary: `Created testimonial: ${newItem.client_name}`,
     });
+    await this.flushCloudPersistence();
     return newItem;
   }
 
@@ -1304,6 +1377,7 @@ export class CMSDataService {
       snapshot: updated,
       summary: `Updated testimonial: ${updated.client_name}`,
     });
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1319,6 +1393,7 @@ export class CMSDataService {
       snapshot: existing,
       summary: `Deleted testimonial: ${existing.client_name}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -1369,8 +1444,8 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('inquiries').insert({
+      this.mirrorToSupabase(() =>
+        sb.from('inquiries').insert({
           id: enquiry.id,
           client_name: enquiry.client_name,
           client_email: enquiry.client_email,
@@ -1381,12 +1456,11 @@ export class CMSDataService {
           budget_range: enquiry.budget_range,
           message: enquiry.message,
           status: enquiry.status,
-        });
-      } catch {
-        // Non-fatal mirror error
-      }
+        })
+      );
     }
 
+    await this.flushCloudPersistence();
     return enquiry;
   }
 
@@ -1491,6 +1565,7 @@ export class CMSDataService {
       summary: `Inquiry status for ${enquiry.client_name} updated to ${status}`,
     });
 
+    await this.flushCloudPersistence();
     return enquiry;
   }
 
@@ -1519,6 +1594,7 @@ export class CMSDataService {
       summary: `Booking created: ${newBooking.client_reference} (${newBooking.requested_date})`,
     });
 
+    await this.flushCloudPersistence();
     return newBooking;
   }
 
@@ -1545,6 +1621,7 @@ export class CMSDataService {
       summary: `Booking updated: ${updated.client_reference} (${updated.status})`,
     });
 
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1560,6 +1637,7 @@ export class CMSDataService {
       snapshot: existing,
       summary: `Booking removed: ${existing.client_reference}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -1674,6 +1752,7 @@ export class CMSDataService {
       summary: `Media registered: ${newAsset.alt_text || newAsset.storage_path}`,
     });
 
+    await this.flushCloudPersistence();
     return newAsset;
   }
 
@@ -1696,6 +1775,7 @@ export class CMSDataService {
       summary: `Media metadata updated: ${updated.alt_text}`,
     });
 
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1711,6 +1791,7 @@ export class CMSDataService {
       snapshot: existing,
       summary: `Media deleted: ${existing.storage_path}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -1761,6 +1842,7 @@ export class CMSDataService {
       snapshot: stats,
       summary: 'Updated studio statistics and performance indicators',
     });
+    await this.flushCloudPersistence();
     return this.state.statistics;
   }
 
@@ -1852,6 +1934,7 @@ export class CMSDataService {
       summary: `Restored revision ${rev.id} (${rev.summary})`,
     });
 
+    await this.flushCloudPersistence();
     return { ok: true, entity: rev.entity };
   }
 
@@ -1874,6 +1957,7 @@ export class CMSDataService {
       snapshot: updated,
       summary: `Updated page: ${updated.title} (${updated.publication_status})`,
     });
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -1903,6 +1987,7 @@ export class CMSDataService {
           snapshot: updated,
           summary: `Updated page section: ${updated.section_type}`,
         });
+        await this.flushCloudPersistence();
         return updated;
       }
     }
@@ -1930,6 +2015,7 @@ export class CMSDataService {
       snapshot: created,
       summary: `Added page section: ${created.section_type}`,
     });
+    await this.flushCloudPersistence();
     return created;
   }
 
@@ -1953,6 +2039,7 @@ export class CMSDataService {
       recordId: pageId,
       summary: `Reordered sections on page ${pageId}`,
     });
+    await this.flushCloudPersistence();
     return this.state.pageSections.filter((s) => s.page_id === pageId);
   }
 
@@ -2164,6 +2251,7 @@ export class CMSDataService {
       summary: `Retried welcome email delivery to ${log.recipient_email}`,
     });
 
+    await this.flushCloudPersistence();
     return log;
   }
 
@@ -2201,6 +2289,7 @@ export class CMSDataService {
           snapshot: updated,
           summary: `Updated CRM lead ${updated.full_name} (${updated.status})`,
         });
+        await this.flushCloudPersistence();
         return updated;
       }
     }
@@ -2231,6 +2320,7 @@ export class CMSDataService {
       snapshot: created,
       summary: `Created CRM lead ${created.full_name} (${created.status})`,
     });
+    await this.flushCloudPersistence();
     return created;
   }
 
@@ -2259,6 +2349,7 @@ export class CMSDataService {
       summary: `CRM lead ${updated.full_name} moved to ${status}`,
     });
 
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -2274,6 +2365,7 @@ export class CMSDataService {
       snapshot: existing,
       summary: `Deleted CRM lead ${existing.full_name}`,
     });
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -2519,13 +2611,9 @@ export class CMSDataService {
     message: string;
   }): Promise<{ delivered: boolean; deepLink: string }> {
     this.metrics.whatsappNotificationsQueued += 1;
-    const ownerPhone = sanitizeWhatsAppNumber(
-      process.env.WHATSAPP_OWNER_NUMBER ||
-        this.state.settings.whatsapp_number ||
-        this.state.settings.chat_owner_whatsapp ||
-        this.state.settings.contact_whatsapp ||
-        '5581900002418'
-    );
+    const ownerPhone = process.env.WHATSAPP_OWNER_NUMBER
+      ? sanitizeWhatsAppNumber(process.env.WHATSAPP_OWNER_NUMBER)
+      : resolveStudioWhatsAppNumber(this.state.settings);
 
     const summaryText = `[Studio Chat #${params.conversationId.slice(-6)}] ${params.visitorName} (${params.visitorEmail} · ${params.interest} / ${params.packageInterest}): "${params.message}"`;
     const deepLink = `https://wa.me/${ownerPhone}?text=${encodeURIComponent(summaryText)}`;
@@ -2668,18 +2756,16 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('portfolio_categories').upsert({
+      this.mirrorToSupabase(() =>
+        sb.from('portfolio_categories').upsert({
           id: created.id,
           name: created.name,
           slug: created.slug,
           sort_order: created.sort_order,
           visibility: created.visibility,
           created_at: created.created_at,
-        });
-      } catch {
-        // Non-fatal mirror error
-      }
+        })
+      );
     }
 
     this.recordAuditAndRevision({
@@ -2691,6 +2777,7 @@ export class CMSDataService {
       summary: `Created portfolio category: ${created.name} (/${created.slug})`,
     });
 
+    await this.flushCloudPersistence();
     return created;
   }
 
@@ -2766,18 +2853,16 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('portfolio_categories').upsert({
+      this.mirrorToSupabase(() =>
+        sb.from('portfolio_categories').upsert({
           id: updated.id,
           name: updated.name,
           slug: updated.slug,
           sort_order: updated.sort_order,
           visibility: updated.visibility,
           created_at: updated.created_at,
-        });
-      } catch {
-        // Non-fatal mirror error
-      }
+        })
+      );
     }
 
     this.recordAuditAndRevision({
@@ -2789,6 +2874,7 @@ export class CMSDataService {
       summary: `Updated portfolio category: ${updated.name} (/${updated.slug})`,
     });
 
+    await this.flushCloudPersistence();
     return updated;
   }
 
@@ -2807,16 +2893,16 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        for (const cat of this.state.categories) {
-          await sb
-            .from('portfolio_categories')
-            .update({ sort_order: cat.sort_order })
-            .eq('id', cat.id);
-        }
-      } catch {
-        // Non-fatal mirror error
-      }
+      this.mirrorToSupabase(() =>
+        Promise.all(
+          this.state.categories.map((cat) =>
+            sb
+              .from('portfolio_categories')
+              .update({ sort_order: cat.sort_order })
+              .eq('id', cat.id)
+          )
+        )
+      );
     }
 
     this.recordAuditAndRevision({
@@ -2828,6 +2914,7 @@ export class CMSDataService {
       summary: 'Reordered portfolio categories',
     });
 
+    await this.flushCloudPersistence();
     return this.state.categories;
   }
 
@@ -2880,11 +2967,7 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      try {
-        await sb.from('portfolio_categories').delete().eq('id', id);
-      } catch {
-        // Non-fatal mirror error
-      }
+      this.mirrorToSupabase(() => sb.from('portfolio_categories').delete().eq('id', id));
     }
 
     this.recordAuditAndRevision({
@@ -2896,6 +2979,7 @@ export class CMSDataService {
       summary: `Deleted category "${existing.name}" (${assignedProjects.length} project(s) & ${assignedPackages.length} package(s) reassigned)`,
     });
 
+    await this.flushCloudPersistence();
     return { deleted: existing, reassignedCount: totalAssigned };
   }
 
@@ -2921,6 +3005,7 @@ export class CMSDataService {
       summary: 'Updated studio workflow process steps',
     });
 
+    await this.flushCloudPersistence();
     return this.state.processSteps;
   }
 
@@ -2934,6 +3019,7 @@ export class CMSDataService {
       recordId: 'seed-2026',
       summary: 'Content database restored to factory English seed data',
     });
+    await this.flushCloudPersistence();
     return this.state;
   }
 }

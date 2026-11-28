@@ -50,6 +50,7 @@ export interface SiteSettings {
   location: string;
   coordinates?: string;
   availability_status: string;
+  logo_url?: string;
   logo_light_url?: string;
   logo_dark_url?: string;
   favicon_url?: string;
@@ -119,6 +120,8 @@ export interface SiteSettings {
   contact_instagram: string;
   contact_location_text: string;
   // Footer editable fields
+  footer_logo_url?: string;
+  footer_watermark_text?: string;
   footer_tagline?: string;
   footer_copyright_text?: string;
   footer_credit_text?: string;

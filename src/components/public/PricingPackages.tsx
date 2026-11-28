@@ -140,26 +140,21 @@ export const PricingPackages: React.FC<PricingPackagesProps> = ({
                 }`}
               >
                 <div className="flex-1 flex flex-col">
-                  {/* Row 1: Timeframe + Status */}
-                  <div className="min-h-5 flex items-center justify-between gap-2 mb-2 sm:mb-3">
-                    <span className="text-[11px] font-medium text-[#A9AEA4] truncate">
-                      {pkg.timeframe_label}
-                    </span>
+                  {/* Row 1: Package Title + Optional Selection Status */}
+                  <div className="flex items-start justify-between gap-2 mb-3 sm:mb-4">
+                    <h3 className="font-display text-lg sm:text-xl font-semibold text-[#F6F7F3] leading-snug">
+                      {pkg.name}
+                    </h3>
                     {isSelected ? (
-                      <span className="text-[11px] font-semibold text-[#C5FF3D] shrink-0">
+                      <span className="text-[11px] font-semibold text-[#C5FF3D] shrink-0 pt-1">
                         Selected
                       </span>
                     ) : isPopular ? (
-                      <span className="text-[11px] font-semibold text-[#C5FF3D] shrink-0">
+                      <span className="text-[11px] font-semibold text-[#C5FF3D] shrink-0 pt-1">
                         Recommended
                       </span>
                     ) : null}
                   </div>
-
-                  {/* Row 2: Package Title */}
-                  <h3 className="font-display text-lg sm:text-xl font-semibold text-[#F6F7F3] leading-snug mb-3 sm:mb-4">
-                    {pkg.name}
-                  </h3>
 
                   {/* Row 3: Price in Naira (₦) */}
                   <div className="pb-3.5 sm:pb-4 border-b border-white/10">

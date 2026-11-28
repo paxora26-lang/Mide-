@@ -36,7 +36,12 @@ import { ScrollProgress } from './components/motion/ScrollProgress';
 import { PageTransition } from './components/motion/PageTransition';
 import { FadeInSection } from './components/motion/FadeInSection';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
-import { selectPublishedContent, resolveAppRoute } from './utils/logic';
+import {
+  selectPublishedContent,
+  resolveAppRoute,
+  resolveBrandVisuals,
+  resolveStudioWhatsAppDisplay,
+} from './utils/logic';
 
 function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content: string) {
   if (!content || typeof document === 'undefined') return;
@@ -77,6 +82,32 @@ function AppContent() {
   const [selectedPackage, setSelectedPackage] = useState<string | null>(null);
 
   const publicContent = useMemo(() => selectPublishedContent(content), [content]);
+  const brandVisuals = useMemo(
+    () => resolveBrandVisuals(content.settings),
+    [content.settings]
+  );
+
+  // Keep browser tab favicon synced with CMS override or default MC icon
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const href = brandVisuals.faviconUrl || '/icon.svg';
+    const isSvg = href.endsWith('.svg') || href.startsWith('data:image/svg+xml');
+    const selectors = ['link[rel="icon"]', 'link[rel="shortcut icon"]'];
+    for (const sel of selectors) {
+      let link = document.querySelector(sel) as HTMLLinkElement | null;
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = sel.includes('shortcut') ? 'shortcut icon' : 'icon';
+        document.head.appendChild(link);
+      }
+      if (isSvg) {
+        link.type = 'image/svg+xml';
+      } else {
+        link.removeAttribute('type');
+      }
+      link.href = href;
+    }
+  }, [brandVisuals.faviconUrl]);
 
   const navigate = (path: string) => {
     window.history.pushState({}, '', path);
@@ -198,8 +229,7 @@ function AppContent() {
   );
   const announcementText =
     content.settings.announcement_text || content.settings.announcement_banner_text || '';
-  const resolvedWhatsapp =
-    content.settings.contact_whatsapp || content.settings.whatsapp_number || '';
+  const resolvedWhatsapp = resolveStudioWhatsAppDisplay(content.settings);
 
   const renderHomeSection = (sectionType: string, sectionId: string, contentJson?: Record<string, unknown>) => {
     switch (sectionType) {
@@ -357,6 +387,7 @@ function AppContent() {
 
         <Navbar
           brandName={content.settings.brand_name}
+          logoUrl={brandVisuals.headerLogoUrl}
           availabilityStatus={content.settings.availability_status}
           showAvailability={content.settings.navbar_show_availability}
           ctaLabel={
@@ -455,6 +486,8 @@ function AppContent() {
 
         <Footer
           brandName={content.settings.brand_name}
+          logoUrl={brandVisuals.footerLogoUrl}
+          watermarkText={brandVisuals.footerWatermarkText}
           tagline={
             content.settings.footer_tagline ||
             content.settings.tagline ||

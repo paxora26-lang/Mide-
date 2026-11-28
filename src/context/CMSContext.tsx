@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   CMSContentState,
   SiteSettings,
@@ -150,6 +150,26 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [error, setError] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [adminUser, setAdminUser] = useState<{ email: string; role: string } | null>(null);
+  const hasLoadedRef = useRef<boolean>(false);
+  const isAuthenticatedRef = useRef<boolean>(false);
+  const lastVisibilitySyncRef = useRef<number>(0);
+  const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stateVersionRef = useRef<number>(0);
+
+  const notifyContentUpdated = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const ts = String(Date.now());
+      localStorage.setItem('midecoys_cms_updated_at', ts);
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('midecoys-cms-sync');
+        ch.postMessage({ type: 'cms-updated', ts });
+        ch.close();
+      }
+    } catch {
+      // Ignore storage/channel errors in restricted contexts
+    }
+  }, []);
 
   const getAuthHeaders = (): Record<string, string> => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('davi_admin_session_token') : null;
@@ -164,10 +184,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const authedFetch = useCallback((url: string, options: RequestInit = {}) => {
     const authHeaders = getAuthHeaders();
     const mergedHeaders = {
+      'Cache-Control': 'no-cache',
+      Pragma: 'no-cache',
       ...authHeaders,
       ...(options.headers || {}),
     };
     return fetch(url, {
+      cache: 'no-store',
       ...options,
       headers: mergedHeaders,
     });
@@ -175,10 +198,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const checkAuth = useCallback(async (): Promise<boolean> => {
     try {
-      const res = await authedFetch('/api/auth/me');
+      const res = await authedFetch(`/api/auth/me?_ts=${Date.now()}`);
       if (res.ok) {
         const data = await res.json();
         if (data.authenticated) {
+          isAuthenticatedRef.current = true;
           setIsAuthenticated(true);
           if (data.admin) setAdminUser(data.admin);
           if (data.sessionId) {
@@ -190,55 +214,127 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Fallback
     }
+    isAuthenticatedRef.current = false;
     setIsAuthenticated(false);
     setAdminUser(null);
     return false;
   }, [authedFetch]);
 
-  const refreshContent = useCallback(async () => {
-    setLoading(true);
-    try {
-      const isAuth = await checkAuth();
-      const endpoint = isAuth ? '/api/cms/all' : '/api/public/content';
-      const res = await authedFetch(endpoint, { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.diagnostics) {
-          setDiagnostics(data.diagnostics);
-        }
-        if (data.metrics) {
-          setMetrics(data.metrics);
-        }
-        setContent((prev) => ({
-          ...prev,
-          ...data,
-          categories: data.categories || prev.categories || INITIAL_CONTENT.categories,
-          processSteps: data.processSteps || prev.processSteps || INITIAL_CONTENT.processSteps,
-          enquiries: data.enquiries || prev.enquiries || [],
-          bookings: data.bookings || prev.bookings || [],
-          subscribers: data.subscribers || prev.subscribers || [],
-          emailLogs: data.emailLogs || prev.emailLogs || [],
-          crmLeads: data.crmLeads || prev.crmLeads || [],
-          chatConversations: data.chatConversations || prev.chatConversations || [],
-          auditLogs: data.auditLogs || prev.auditLogs || [],
-          revisions: data.revisions || prev.revisions || [],
-        }));
-        setError(null);
-      } else {
-        setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
-        setContent((prev) => prev || INITIAL_CONTENT);
+  const refreshContent = useCallback(
+    async (options?: { silent?: boolean; skipAuthCheck?: boolean }) => {
+      const fetchVersion = ++stateVersionRef.current;
+      const shouldShowLoading = !hasLoadedRef.current && !options?.silent;
+      if (shouldShowLoading) {
+        setLoading(true);
       }
-    } catch (err) {
-      console.warn('Network issue fetching content, using active fallback state:', err);
-      setError('Connection issue while syncing studio data. Showing saved portfolio snapshot.');
-      setContent((prev) => prev || INITIAL_CONTENT);
-    } finally {
-      setLoading(false);
+      try {
+        const isAuth = options?.skipAuthCheck ? isAuthenticatedRef.current : await checkAuth();
+        const baseEndpoint = isAuth ? '/api/cms/all' : '/api/public/content';
+        const endpoint = `${baseEndpoint}?_ts=${Date.now()}`;
+        const res = await authedFetch(endpoint, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (fetchVersion < stateVersionRef.current) {
+            return;
+          }
+          if (data.diagnostics) {
+            setDiagnostics(data.diagnostics);
+          }
+          if (data.metrics) {
+            setMetrics(data.metrics);
+          }
+          setContent((prev) => ({
+            ...prev,
+            ...data,
+            categories: data.categories || prev.categories || INITIAL_CONTENT.categories,
+            processSteps: data.processSteps || prev.processSteps || INITIAL_CONTENT.processSteps,
+            enquiries: data.enquiries || prev.enquiries || [],
+            bookings: data.bookings || prev.bookings || [],
+            subscribers: data.subscribers || prev.subscribers || [],
+            emailLogs: data.emailLogs || prev.emailLogs || [],
+            crmLeads: data.crmLeads || prev.crmLeads || [],
+            chatConversations: data.chatConversations || prev.chatConversations || [],
+            auditLogs: data.auditLogs || prev.auditLogs || [],
+            revisions: data.revisions || prev.revisions || [],
+          }));
+          setError(null);
+          hasLoadedRef.current = true;
+        } else if (!hasLoadedRef.current) {
+          setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
+          setContent((prev) => prev || INITIAL_CONTENT);
+        }
+      } catch (err) {
+        console.warn('Network issue fetching content, using active fallback state:', err);
+        if (!hasLoadedRef.current) {
+          setError('Connection issue while syncing studio data. Showing saved portfolio snapshot.');
+          setContent((prev) => prev || INITIAL_CONTENT);
+        }
+      } finally {
+        if (shouldShowLoading) {
+          setLoading(false);
+        }
+      }
+    },
+    [checkAuth, authedFetch]
+  );
+
+  const scheduleSilentSync = useCallback(() => {
+    stateVersionRef.current += 1;
+    notifyContentUpdated();
+    if (silentSyncTimerRef.current) {
+      clearTimeout(silentSyncTimerRef.current);
     }
-  }, [checkAuth, authedFetch]);
+    silentSyncTimerRef.current = setTimeout(() => {
+      silentSyncTimerRef.current = null;
+      void refreshContent({ silent: true, skipAuthCheck: true });
+    }, 120);
+  }, [notifyContentUpdated, refreshContent]);
 
   useEffect(() => {
     refreshContent();
+    return () => {
+      if (silentSyncTimerRef.current) clearTimeout(silentSyncTimerRef.current);
+    };
+  }, [refreshContent]);
+
+  // Keep live website tabs automatically fresh when CMS edits publish or user switches back to tab
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel('midecoys-cms-sync');
+        channel.onmessage = () => {
+          refreshContent({ silent: true, skipAuthCheck: true });
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'midecoys_cms_updated_at') {
+        refreshContent({ silent: true, skipAuthCheck: true });
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        const now = Date.now();
+        if (now - lastVisibilitySyncRef.current > 2000) {
+          lastVisibilitySyncRef.current = now;
+          refreshContent({ silent: true, skipAuthCheck: true });
+        }
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      if (channel) channel.close();
+      window.removeEventListener('storage', onStorage);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [refreshContent]);
 
   const requestMagicLink = async (email?: string) => {
@@ -267,9 +363,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (sId) {
           localStorage.setItem('davi_admin_session_token', sId);
         }
+        isAuthenticatedRef.current = true;
         setIsAuthenticated(true);
         setAdminUser(data.admin);
-        await refreshContent();
+        await refreshContent({ silent: true, skipAuthCheck: true });
         return { ok: true };
       }
       return { ok: false, error: data.error || 'Invalid credentials.' };
@@ -285,9 +382,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Ignore
     }
     localStorage.removeItem('davi_admin_session_token');
+    isAuthenticatedRef.current = false;
     setIsAuthenticated(false);
     setAdminUser(null);
-    await refreshContent();
+    await refreshContent({ silent: true, skipAuthCheck: true });
   };
 
   const submitEnquiry = async (enquiry: Partial<ProjectEnquiry>) => {
@@ -345,7 +443,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(newSettings),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.settings) {
+          setContent((prev) => ({
+            ...prev,
+            settings: data.settings,
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -362,7 +467,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(theme),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.theme) {
+          setContent((prev) => ({
+            ...prev,
+            theme: data.theme,
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -379,7 +491,19 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(item),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => {
+            const exists = prev.navigation.some((n) => n.id === data.item.id);
+            return {
+              ...prev,
+              navigation: exists
+                ? prev.navigation.map((n) => (n.id === data.item.id ? data.item : n))
+                : [...prev.navigation, data.item],
+            };
+          });
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -392,7 +516,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/navigation/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({
+          ...prev,
+          navigation: prev.navigation.filter((n) => n.id !== id),
+        }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -409,7 +537,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(page),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.page) {
+          setContent((prev) => ({
+            ...prev,
+            pages: prev.pages.map((p) => (p.id === id ? data.page : p)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -426,7 +561,19 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(section),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.section) {
+          setContent((prev) => {
+            const exists = prev.pageSections.some((s) => s.id === data.section.id);
+            return {
+              ...prev,
+              pageSections: exists
+                ? prev.pageSections.map((s) => (s.id === data.section.id ? data.section : s))
+                : [...prev.pageSections, data.section],
+            };
+          });
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -443,7 +590,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ orderedIds }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.sections)) {
+          setContent((prev) => ({
+            ...prev,
+            pageSections: data.sections,
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -464,7 +618,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        await refreshContent();
+        if (data.category) {
+          setContent((prev) => ({
+            ...prev,
+            categories: [...prev.categories, data.category],
+          }));
+        }
+        scheduleSilentSync();
         return { ok: true, category: data.category };
       }
       return { ok: false, error: data.error || 'Failed to create category.' };
@@ -485,7 +645,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        await refreshContent();
+        if (data.category) {
+          setContent((prev) => ({
+            ...prev,
+            categories: prev.categories.map((c) => (c.id === id ? data.category : c)),
+          }));
+        }
+        scheduleSilentSync();
         return { ok: true, category: data.category };
       }
       return { ok: false, error: data.error || 'Failed to update category.' };
@@ -502,7 +668,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ orderedIds }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.categories)) {
+          setContent((prev) => ({
+            ...prev,
+            categories: data.categories,
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -526,7 +699,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       const data = await res.json();
       if (res.ok && data.ok) {
-        await refreshContent();
+        setContent((prev) => ({
+          ...prev,
+          categories: prev.categories.filter((c) => c.id !== id),
+        }));
+        scheduleSilentSync();
         return { ok: true, reassignedCount: data.reassignedCount };
       }
       return { ok: false, error: data.error || 'Failed to delete category.' };
@@ -543,7 +720,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(item),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            portfolio: [...prev.portfolio, data.item],
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -560,7 +744,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(item),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            portfolio: prev.portfolio.map((p) => (p.id === id ? data.item : p)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -573,7 +764,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/portfolio/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({
+          ...prev,
+          portfolio: prev.portfolio.filter((p) => p.id !== id),
+        }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -590,7 +785,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(service),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            services: [...prev.services, data.item],
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -607,7 +809,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(service),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            services: prev.services.map((s) => (s.id === id ? data.item : s)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -620,7 +829,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/services/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({
+          ...prev,
+          services: prev.services.filter((s) => s.id !== id),
+        }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -637,7 +850,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(pkg),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            packages: [...prev.packages, data.item],
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -654,7 +874,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(pkg),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            packages: prev.packages.map((p) => (p.id === id ? data.item : p)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -667,7 +894,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/packages/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({
+          ...prev,
+          packages: prev.packages.filter((p) => p.id !== id),
+        }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -684,7 +915,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(faq),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({ ...prev, faqs: [...prev.faqs, data.item] }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -701,7 +936,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(faq),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            faqs: prev.faqs.map((f) => (f.id === id ? data.item : f)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -714,7 +956,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/faqs/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({ ...prev, faqs: prev.faqs.filter((f) => f.id !== id) }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -731,7 +974,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(test),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({ ...prev, testimonials: [...prev.testimonials, data.item] }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -748,7 +995,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(test),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.item) {
+          setContent((prev) => ({
+            ...prev,
+            testimonials: prev.testimonials.map((t) => (t.id === id ? data.item : t)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -761,7 +1015,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/testimonials/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({
+          ...prev,
+          testimonials: prev.testimonials.filter((t) => t.id !== id),
+        }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -778,7 +1036,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ steps }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.processSteps)) {
+          setContent((prev) => ({ ...prev, processSteps: data.processSteps }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -798,7 +1060,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ status }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.enquiry) {
+          setContent((prev) => ({
+            ...prev,
+            enquiries: prev.enquiries.map((e) => (e.id === id ? data.enquiry : e)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -815,7 +1084,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(booking),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.booking) {
+          setContent((prev) => ({ ...prev, bookings: [data.booking, ...prev.bookings] }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -832,7 +1105,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(booking),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.booking) {
+          setContent((prev) => ({
+            ...prev,
+            bookings: prev.bookings.map((b) => (b.id === id ? data.booking : b)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -845,7 +1125,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/bookings/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({ ...prev, bookings: prev.bookings.filter((b) => b.id !== id) }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -863,7 +1144,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (res.ok) {
         const data = await res.json();
-        await refreshContent();
+        if (data?.asset) {
+          setContent((prev) => ({ ...prev, mediaAssets: [data.asset, ...prev.mediaAssets] }));
+        }
+        scheduleSilentSync();
         return data.asset;
       }
     } catch (e) {
@@ -880,7 +1164,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(asset),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.asset) {
+          setContent((prev) => ({
+            ...prev,
+            mediaAssets: prev.mediaAssets.map((m) => (m.id === id ? data.asset : m)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -893,7 +1184,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/media/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({
+          ...prev,
+          mediaAssets: prev.mediaAssets.filter((m) => m.id !== id),
+        }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -922,7 +1217,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ statistics }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.statistics)) {
+          setContent((prev) => ({ ...prev, statistics: data.statistics }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -939,7 +1238,19 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify(lead),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.lead) {
+          setContent((prev) => {
+            const exists = prev.crmLeads.some((l) => l.id === data.lead.id);
+            return {
+              ...prev,
+              crmLeads: exists
+                ? prev.crmLeads.map((l) => (l.id === data.lead.id ? data.lead : l))
+                : [data.lead, ...prev.crmLeads],
+            };
+          });
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -960,7 +1271,14 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ status, notes }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.lead) {
+          setContent((prev) => ({
+            ...prev,
+            crmLeads: prev.crmLeads.map((l) => (l.id === id ? data.lead : l)),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -973,7 +1291,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/crm-leads/${id}`, { method: 'DELETE' });
       if (res.ok) {
-        await refreshContent();
+        setContent((prev) => ({ ...prev, crmLeads: prev.crmLeads.filter((l) => l.id !== id) }));
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -986,7 +1305,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/emails/${logId}/retry`, { method: 'POST' });
       if (res.ok) {
-        await refreshContent();
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -1003,7 +1322,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ content: contentText }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.conversation) {
+          setContent((prev) => ({
+            ...prev,
+            chatConversations: prev.chatConversations.map((c) =>
+              c.id === conversationId ? data.conversation : c
+            ),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -1023,7 +1351,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({ status }),
       });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.conversation) {
+          setContent((prev) => ({
+            ...prev,
+            chatConversations: prev.chatConversations.map((c) =>
+              c.id === conversationId ? data.conversation : c
+            ),
+          }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -1036,7 +1373,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/revisions/${revisionId}/rollback`, { method: 'POST' });
       if (res.ok) {
-        await refreshContent();
+        const data = await res.json().catch(() => null);
+        if (data?.state) {
+          setContent((prev) => ({ ...prev, ...data.state }));
+        }
+        scheduleSilentSync();
         return true;
       }
     } catch (e) {
@@ -1049,7 +1390,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch('/api/cms/revalidate', { method: 'POST' });
       if (res.ok) {
-        await refreshContent();
+        notifyContentUpdated();
+        await refreshContent({ silent: true, skipAuthCheck: true });
         return true;
       }
     } catch (e) {
@@ -1062,7 +1404,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch('/api/cms/reset-defaults', { method: 'POST' });
       if (res.ok) {
-        await refreshContent();
+        notifyContentUpdated();
+        await refreshContent({ silent: true, skipAuthCheck: true });
         return true;
       }
     } catch (e) {

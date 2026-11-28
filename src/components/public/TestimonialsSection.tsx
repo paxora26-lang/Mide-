@@ -49,15 +49,6 @@ export const TestimonialsSection: React.FC<TestimonialsSectionProps> = ({ testim
 
   const activeTestimonial = testimonials[activeIndex] || testimonials[0];
 
-  const formatRoleAndCompany = (role?: string, company?: string) => {
-    const cleanRole = (role || '').trim();
-    const cleanCompany = (company || '').trim();
-    if (!cleanCompany) return cleanRole;
-    if (!cleanRole) return cleanCompany;
-    if (cleanRole.toLowerCase().includes(cleanCompany.toLowerCase())) return cleanRole;
-    return `${cleanRole} · ${cleanCompany}`;
-  };
-
   return (
     <section id="testimonials" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5">
       <div className="studio-container space-y-6 sm:space-y-10 md:space-y-12">
@@ -106,16 +97,10 @@ export const TestimonialsSection: React.FC<TestimonialsSectionProps> = ({ testim
                       {activeTestimonial.avatar_initials}
                     </div>
                   )}
-                  <div className="min-w-0">
-                    <h4 className="text-sm font-semibold text-[#F6F7F3] leading-tight truncate">
+                  <div className="min-w-0 flex items-center">
+                    <h4 className="text-sm font-semibold text-[#F6F7F3] leading-snug truncate">
                       {activeTestimonial.client_name}
                     </h4>
-                    <p className="text-[11px] text-[#A9AEA4] leading-tight mt-0.5 truncate">
-                      {formatRoleAndCompany(
-                        activeTestimonial.client_role,
-                        activeTestimonial.client_company
-                      )}
-                    </p>
                   </div>
                 </div>
               </motion.div>
@@ -197,13 +182,10 @@ export const TestimonialsSection: React.FC<TestimonialsSectionProps> = ({ testim
                         {test.avatar_initials}
                       </div>
                     )}
-                    <div className="min-w-0">
-                      <h4 className="text-sm font-semibold text-[#F6F7F3] leading-tight">
+                    <div className="min-w-0 flex items-center">
+                      <h4 className="text-sm font-semibold text-[#F6F7F3] leading-snug truncate">
                         {test.client_name}
                       </h4>
-                      <p className="text-xs text-[#A9AEA4] leading-snug mt-0.5">
-                        {formatRoleAndCompany(test.client_role, test.client_company)}
-                      </p>
                     </div>
                   </div>
                 </motion.div>

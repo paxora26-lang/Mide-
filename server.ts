@@ -66,6 +66,17 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
+// Strict no-store headers on all API endpoints so browsers & CDNs always fetch live CMS updates
+app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Netlify-CDN-Cache-Control', 'no-store');
+  next();
+});
+
 const SESSION_SIGNING_SECRET =
   process.env.SESSION_SECRET ||
   crypto.createHash('sha256').update(`midecoys-session:${ADMIN_MASTER_KEY}`).digest('hex');
@@ -374,7 +385,10 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
 // HIGH-THROUGHPUT PUBLIC CONTENT ENDPOINT (EDGE CACHE + ETag + SWR)
 // ------------------------------------------------------------------
 
-const servePublicContent = (req: Request, res: Response) => {
+const servePublicContent = async (req: Request, res: Response) => {
+  if (IS_SERVERLESS) {
+    await cmsService.ensureFreshState();
+  }
   const ifNoneMatch = req.headers['if-none-match'];
   const cached = cmsService.getCachedPublishedPayload(
     typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined
@@ -382,7 +396,9 @@ const servePublicContent = (req: Request, res: Response) => {
 
   res.setHeader('ETag', cached.etag);
   res.setHeader('X-Cache-Status', cached.cacheStatus);
-  res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
 
   if (cached.notModified) {
     return res.status(304).end();
@@ -615,7 +631,10 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
 // PROTECTED CMS ENDPOINTS (ADMIN ONLY)
 // ------------------------------------------------------------------
 
-app.get('/api/cms/all', requireAdminAuth, (_req: Request, res: Response) => {
+app.get('/api/cms/all', requireAdminAuth, async (_req: Request, res: Response) => {
+  if (IS_SERVERLESS) {
+    await cmsService.ensureFreshState();
+  }
   return res.json(cmsService.getAdminState());
 });
 

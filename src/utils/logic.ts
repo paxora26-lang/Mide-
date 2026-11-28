@@ -76,17 +76,107 @@ export function isTokenValid(tokenRecord?: { expires_at: number; used: boolean }
   return Date.now() < tokenRecord.expires_at;
 }
 
+export const LEGACY_DEFAULT_WHATSAPP_DIGITS = '5581900002418';
+const LEGACY_DEFAULT_WHATSAPP_SET = new Set(['5581900002418', '81900002418']);
+
 /**
  * Strips all non-digit characters from a phone number for official wa.me links.
- * If a 10-11 digit Brazilian number is provided without country code, prefixes 55.
+ * Properly normalizes Nigerian local numbers (e.g. 0803..., 0812..., 0901..., 0701...
+ * or 10-digit 803...) to +234 international format, preserves numbers that already
+ * contain a country code, and auto-heals legacy numbers corrupted by a +55 prefix.
  */
 export function sanitizeWhatsAppNumber(rawPhone?: string | null): string {
-  const digits = String(rawPhone || '').replace(/\D+/g, '');
-  if (!digits) return '5581900002418';
-  if (digits.length === 10 || digits.length === 11) {
-    return `55${digits}`;
+  let digits = String(rawPhone || '').replace(/\D+/g, '');
+  if (!digits) return LEGACY_DEFAULT_WHATSAPP_DIGITS;
+
+  // Strip international dialing prefix "00" (e.g. 00234803...)
+  if (digits.startsWith('00') && digits.length > 10) {
+    digits = digits.slice(2);
   }
+
+  // Auto-heal Nigerian local numbers previously corrupted with a Brazilian "55" prefix (e.g. 5508031234567)
+  if (digits.length === 13 && /^550[789][01]\d{8}$/.test(digits)) {
+    return `234${digits.slice(3)}`;
+  }
+
+  // Normalize "+234 0803..." where a trunk zero was included after 234
+  if (digits.length === 14 && digits.startsWith('2340')) {
+    return `234${digits.slice(4)}`;
+  }
+
+  // Nigerian 11-digit local number starting with 0 (e.g. 0803..., 0812..., 0901..., 0701...)
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return `234${digits.slice(1)}`;
+  }
+
+  // Nigerian 10-digit mobile number without leading 0 (e.g. 803..., 812..., 901..., 701...)
+  if (digits.length === 10 && /^[789][01]\d{8}$/.test(digits)) {
+    return `234${digits}`;
+  }
+
   return digits;
+}
+
+/**
+ * Resolves the active studio WhatsApp number in clean international digits across
+ * all SiteSettings phone fields, prioritizing any user-configured number over the
+ * legacy default placeholder so WhatsApp icons never open a stale foreign number.
+ */
+export function resolveStudioWhatsAppNumber(settings?: {
+  contact_whatsapp?: string | null;
+  whatsapp_number?: string | null;
+  chat_owner_whatsapp?: string | null;
+  contact_phone?: string | null;
+} | null): string {
+  const candidates = [
+    settings?.contact_whatsapp,
+    settings?.whatsapp_number,
+    settings?.chat_owner_whatsapp,
+    settings?.contact_phone,
+  ];
+
+  let fallbackDigits = '';
+  for (const raw of candidates) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    const sanitized = sanitizeWhatsAppNumber(trimmed);
+    if (!fallbackDigits) fallbackDigits = sanitized;
+    if (!LEGACY_DEFAULT_WHATSAPP_SET.has(sanitized)) {
+      return sanitized;
+    }
+  }
+
+  return fallbackDigits || LEGACY_DEFAULT_WHATSAPP_DIGITS;
+}
+
+/**
+ * Resolves the human-readable WhatsApp display phone number from SiteSettings,
+ * prioritizing any user-configured value over legacy placeholder strings.
+ */
+export function resolveStudioWhatsAppDisplay(settings?: {
+  contact_whatsapp?: string | null;
+  whatsapp_number?: string | null;
+  chat_owner_whatsapp?: string | null;
+  contact_phone?: string | null;
+} | null): string {
+  const candidates = [
+    settings?.contact_whatsapp,
+    settings?.whatsapp_number,
+    settings?.chat_owner_whatsapp,
+    settings?.contact_phone,
+  ];
+
+  let fallback = '';
+  for (const raw of candidates) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    if (!fallback) fallback = trimmed;
+    if (!LEGACY_DEFAULT_WHATSAPP_SET.has(sanitizeWhatsAppNumber(trimmed))) {
+      return trimmed;
+    }
+  }
+
+  return fallback;
 }
 
 /**
@@ -333,7 +423,9 @@ export function normalizeSettingsPatch<T extends Record<string, any>>(
   };
 
   // Sync WhatsApp / phone channels together whenever any one of them changes
-  const waKeys = ['whatsapp_number', 'contact_whatsapp', 'chat_owner_whatsapp'] as const;
+  // Prioritize contact_whatsapp first so human-readable formatting is preserved while
+  // whatsapp_number & chat_owner_whatsapp always carry clean international digits.
+  const waKeys = ['contact_whatsapp', 'whatsapp_number', 'chat_owner_whatsapp'] as const;
   const changedWaKey = waKeys.find(
     (k) =>
       Object.prototype.hasOwnProperty.call(patch, k) &&
@@ -344,15 +436,12 @@ export function normalizeSettingsPatch<T extends Record<string, any>>(
   if (changedWaKey) {
     const updatedWa = String(patch[changedWaKey]).trim();
     const sanitized = sanitizeWhatsAppNumber(updatedWa);
-    // Keep display string for contact_whatsapp/contact_phone if human formatted, and digits for whatsapp_number/chat_owner_whatsapp
+    next.whatsapp_number = sanitized;
+    next.chat_owner_whatsapp = sanitized;
     if (changedWaKey === 'contact_whatsapp') {
       next.contact_whatsapp = updatedWa;
       next.contact_phone = updatedWa;
-      next.whatsapp_number = sanitized;
-      next.chat_owner_whatsapp = sanitized;
     } else {
-      next.whatsapp_number = sanitized;
-      next.chat_owner_whatsapp = sanitized;
       if (
         !Object.prototype.hasOwnProperty.call(patch, 'contact_whatsapp') ||
         patch.contact_whatsapp === current.contact_whatsapp
@@ -380,6 +469,7 @@ export function normalizeSettingsPatch<T extends Record<string, any>>(
   syncPair('about_image_url', 'studio_image_url');
   syncPair('seo_og_image', 'og_image');
   syncPair('welcome_email_cta_text', 'welcome_email_cta_label');
+  syncPair('logo_url', 'logo_dark_url');
 
   return next as T;
 }
@@ -603,4 +693,59 @@ export function mergeGalleryImages(
   const additions = incoming.map((u) => (u || '').trim()).filter(Boolean);
   if (additions.length === 0) return base.slice(0, maxCount);
   return [...base, ...additions].slice(0, maxCount);
+}
+
+export interface ResolvedBrandVisuals {
+  headerLogoUrl: string;
+  footerLogoUrl: string;
+  footerWatermarkText: string;
+  faviconUrl: string;
+}
+
+const LEGACY_PLACEHOLDER_LOGOS = new Set([
+  '/assets/studio/photographer-portrait.svg',
+]);
+
+const LEGACY_PLACEHOLDER_FAVICONS = new Set([
+  '/favicon.ico',
+]);
+
+/**
+ * Resolves brand visual assets (header logo, footer logo, opaced footer watermark name,
+ * and favicon) cleanly with predictable fallbacks while ignoring legacy placeholder paths.
+ */
+export function resolveBrandVisuals(settings?: {
+  brand_name?: string;
+  logo_url?: string;
+  logo_dark_url?: string;
+  logo_light_url?: string;
+  footer_logo_url?: string;
+  footer_watermark_text?: string;
+  favicon_url?: string;
+} | null): ResolvedBrandVisuals {
+  const clean = (value?: string | null) => (typeof value === 'string' ? value.trim() : '');
+  const cleanLogo = (value?: string | null) => {
+    const v = clean(value);
+    return v && !LEGACY_PLACEHOLDER_LOGOS.has(v) ? v : '';
+  };
+  const cleanFavicon = (value?: string | null) => {
+    const v = clean(value);
+    return v && !LEGACY_PLACEHOLDER_FAVICONS.has(v) ? v : '';
+  };
+
+  const brandName = clean(settings?.brand_name) || 'Midecoys Photography';
+  const headerLogoUrl =
+    cleanLogo(settings?.logo_url) ||
+    cleanLogo(settings?.logo_dark_url) ||
+    cleanLogo(settings?.logo_light_url);
+  const footerLogoUrl = cleanLogo(settings?.footer_logo_url) || headerLogoUrl;
+  const footerWatermarkText = clean(settings?.footer_watermark_text) || brandName;
+  const faviconUrl = cleanFavicon(settings?.favicon_url) || '/icon.svg';
+
+  return {
+    headerLogoUrl,
+    footerLogoUrl,
+    footerWatermarkText,
+    faviconUrl,
+  };
 }

@@ -8,8 +8,11 @@
     "location": "Recife/PE · available nationwide",
     "coordinates": "08°03'S · 34°54'W",
     "availability_status": "BOOKINGS OPEN · DEC",
+    "logo_url": "",
     "logo_light_url": "/assets/studio/photographer-portrait.svg",
     "logo_dark_url": "/assets/studio/photographer-portrait.svg",
+    "footer_logo_url": "",
+    "footer_watermark_text": "",
     "favicon_url": "/favicon.ico",
     "navbar_cta_label": "Request a Quote",
     "navbar_guide_label": "Pricing Guide",
@@ -85,12 +88,12 @@
     "welcome_email_body": "Hi {{name}}, thank you for connecting with Davi Arraes Photography Studio! We noted your interest in {{interest}} ({{package}}). Every session we produce combines intentional lighting direction, editorial color grading, and high-resolution delivery tailored to your goals. Reply directly to this email or message us in the live studio chat whenever you are ready to reserve your date.",
     "welcome_email_cta_text": "Explore Selected Works & Packages",
     "whatsapp_button_enabled": true,
-    "whatsapp_number": "5581900002418",
+    "whatsapp_number": "81900002418",
     "whatsapp_default_message": "Hello! I'm interested in your photography services.",
     "chat_widget_enabled": true,
     "chat_welcome_message": "Hi! Welcome to Davi Arraes Studio. Tell me about the shoot or project you're planning—your message goes straight to Davi's WhatsApp and replies appear right here.",
     "chat_offline_message": "We received your message! Davi has been notified on WhatsApp and will reply right here in this chat window or via email shortly.",
-    "chat_owner_whatsapp": "+5581900002418",
+    "chat_owner_whatsapp": "81900002418",
     "section_order": [
       "hero",
       "marquee",
@@ -973,7 +976,7 @@
       "cta_text": "Select E-Commerce Pack",
       "order_index": 4,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-prod-2",
@@ -997,7 +1000,7 @@
       "cta_text": "Select Styled Catalog",
       "order_index": 5,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-prod-3",
@@ -1021,7 +1024,7 @@
       "cta_text": "Select Packaging Line",
       "order_index": 6,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-fash-1",
@@ -1045,7 +1048,7 @@
       "cta_text": "Select Studio Lookbook",
       "order_index": 7,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-fash-2",
@@ -1069,7 +1072,7 @@
       "cta_text": "Select Editorial Campaign",
       "order_index": 8,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-fash-3",
@@ -1093,7 +1096,7 @@
       "cta_text": "Select Flagship Campaign",
       "order_index": 9,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-port-1",
@@ -1117,7 +1120,7 @@
       "cta_text": "Select Executive Session",
       "order_index": 10,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-port-2",
@@ -1141,7 +1144,7 @@
       "cta_text": "Select Brand Direction",
       "order_index": 11,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-port-3",
@@ -1165,7 +1168,7 @@
       "cta_text": "Select Team Production",
       "order_index": 12,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-wed-1",
@@ -1189,7 +1192,7 @@
       "cta_text": "Select Intimate Wedding",
       "order_index": 13,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-wed-2",
@@ -1213,7 +1216,7 @@
       "cta_text": "Select Signature Wedding",
       "order_index": 14,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-wed-3",
@@ -1237,7 +1240,7 @@
       "cta_text": "Select Destination Weekend",
       "order_index": 15,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-evt-1",
@@ -1261,7 +1264,7 @@
       "cta_text": "Select Launch Coverage",
       "order_index": 16,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-evt-2",
@@ -1285,7 +1288,7 @@
       "cta_text": "Select Full-Day Summit",
       "order_index": 17,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-evt-3",
@@ -1309,7 +1312,7 @@
       "cta_text": "Select Multi-Day Production",
       "order_index": 18,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-life-1",
@@ -1333,7 +1336,7 @@
       "cta_text": "Select Gastronomy Story",
       "order_index": 19,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-life-2",
@@ -1357,7 +1360,7 @@
       "cta_text": "Select Lifestyle Library",
       "order_index": 20,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     },
     {
       "id": "pkg-life-3",
@@ -1381,7 +1384,7 @@
       "cta_text": "Select Resort Production",
       "order_index": 21,
       "published": true,
-      "created_at": "2026-11-28T12:06:16.412Z"
+      "created_at": "2026-11-28T13:37:21.916Z"
     }
   ],
   "faqs": [
@@ -1689,61 +1692,6 @@
   ],
   "auditLogs": [
     {
-      "id": "audit-1795867773537-66df8d",
-      "actor": "superadmin@daviarraes.com.br",
-      "action": "ADMIN_LOGIN_VERIFIED",
-      "table_name": "admin_sessions",
-      "record_id": "eyJ0eXAi",
-      "details": {
-        "method": "master-key"
-      },
-      "created_at": "2026-11-28T12:09:33.537Z"
-    },
-    {
-      "id": "audit-1795867748163-1529bb",
-      "actor": "superadmin@daviarraes.com.br",
-      "action": "ADMIN_LOGIN_VERIFIED",
-      "table_name": "admin_sessions",
-      "record_id": "eyJ0eXAi",
-      "details": {
-        "method": "master-key"
-      },
-      "created_at": "2026-11-28T12:09:08.163Z"
-    },
-    {
-      "id": "audit-1795867692078-755f03",
-      "actor": "superadmin@daviarraes.com.br",
-      "action": "ADMIN_LOGIN_VERIFIED",
-      "table_name": "admin_sessions",
-      "record_id": "eyJ0eXAi",
-      "details": {
-        "method": "master-key"
-      },
-      "created_at": "2026-11-28T12:08:12.078Z"
-    },
-    {
-      "id": "audit-1795867644271-9867fb",
-      "actor": "superadmin@daviarraes.com.br",
-      "action": "ADMIN_LOGIN_VERIFIED",
-      "table_name": "admin_sessions",
-      "record_id": "eyJ0eXAi",
-      "details": {
-        "method": "master-key"
-      },
-      "created_at": "2026-11-28T12:07:24.271Z"
-    },
-    {
-      "id": "audit-1795867592905-e05722",
-      "actor": "superadmin@daviarraes.com.br",
-      "action": "ADMIN_LOGIN_VERIFIED",
-      "table_name": "admin_sessions",
-      "record_id": "eyJ0eXAi",
-      "details": {
-        "method": "master-key"
-      },
-      "created_at": "2026-11-28T12:06:32.905Z"
-    },
-    {
       "id": "audit-1793635528304-c70034",
       "actor": "oi@daviarraes.com.br",
       "action": "ADMIN_LOGIN_VERIFIED",
@@ -1882,5 +1830,5 @@
       "created_at": "2026-11-02T05:12:04.780Z"
     }
   ],
-  "lastRevalidatedAt": "2026-11-28T12:09:33.537Z"
+  "lastRevalidatedAt": "2026-11-02T16:05:28.304Z"
 }

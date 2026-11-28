@@ -19,6 +19,7 @@ import {
   parseBulkImageUrls,
   mergeGalleryImages,
   MAX_PROJECT_GALLERY_IMAGES,
+  resolveBrandVisuals,
 } from '../../utils/logic';
 import {
   Plus,
@@ -400,26 +401,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!editingSection || !sectionDraftSettings) return;
     try {
       setSaveState('saving');
-      await updateSettings(sectionDraftSettings);
+      const tasks: Promise<boolean>[] = [updateSettings(sectionDraftSettings)];
       if (
         editingSection.section_type !== 'header' &&
-        editingSection.section_type !== 'footer'
+        editingSection.section_type !== 'footer' &&
+        sectionDraftEnabled !== editingSection.enabled
       ) {
-        await upsertPageSection({
-          ...editingSection,
-          enabled: sectionDraftEnabled,
-        });
+        tasks.push(
+          upsertPageSection({
+            ...editingSection,
+            enabled: sectionDraftEnabled,
+          })
+        );
       }
 
       if (
         editingSection.section_type === 'process' ||
         editingSection.section_type === 'workflow'
       ) {
-        await updateProcessSteps(sectionDraftProcess);
+        tasks.push(updateProcessSteps(sectionDraftProcess));
       }
 
+      await Promise.all(tasks);
+
       if (publish) {
-        await revalidateCache();
         setSaveState('saved');
         notify('Section published to live website');
       } else {
@@ -617,9 +622,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!ok) {
       notify('Failed to save project', 'error');
       return;
-    }
-    if (targetStatus === 'published') {
-      await revalidateCache();
     }
     setProjectDirty(false);
     setEditingProject(null);
@@ -1763,6 +1765,92 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </div>
                               </div>
 
+                              {/* Header Logo Upload / URL */}
+                              <div className="p-3.5 rounded-2xl bg-white border border-zinc-200 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <div className="text-xs font-extrabold text-[#141519]">
+                                      Header Site Logo
+                                    </div>
+                                    <div className="text-[11px] text-zinc-500">
+                                      Upload a PNG/SVG logo or paste a URL. Leave blank to display the text wordmark.
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <label className="px-3 py-1.5 rounded-full bg-[#141519] hover:bg-zinc-800 text-white text-[11px] font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                                      <Upload className="w-3.5 h-3.5" />
+                                      <span>Upload Logo</span>
+                                      <input
+                                        type="file"
+                                        accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          if (!file) return;
+                                          handleFileUploadToCallback(file, (url) => {
+                                            setSectionDraftSettings((prev) =>
+                                              prev
+                                                ? {
+                                                    ...prev,
+                                                    logo_url: url,
+                                                    logo_dark_url: url,
+                                                  }
+                                                : prev
+                                            );
+                                            setSaveState('dirty');
+                                            notify('Header logo uploaded — click Save Section to publish');
+                                          });
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                    {resolveBrandVisuals(sectionDraftSettings).headerLogoUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSectionDraftSettings({
+                                            ...sectionDraftSettings,
+                                            logo_url: '',
+                                            logo_dark_url: '',
+                                            logo_light_url: '',
+                                          });
+                                          setSaveState('dirty');
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-full bg-zinc-100 hover:bg-red-50 hover:text-red-600 text-zinc-600 text-[11px] font-bold cursor-pointer"
+                                      >
+                                        Use Text
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2.5">
+                                  {resolveBrandVisuals(sectionDraftSettings).headerLogoUrl && (
+                                    <div className="h-10 px-3 rounded-xl bg-[#090A08] border border-zinc-800 flex items-center justify-center shrink-0">
+                                      <img
+                                        src={resolveBrandVisuals(sectionDraftSettings).headerLogoUrl}
+                                        alt="Header logo preview"
+                                        className="h-6 w-auto max-w-[110px] object-contain"
+                                      />
+                                    </div>
+                                  )}
+                                  <input
+                                    type="text"
+                                    data-testid="cms-header-logo-input"
+                                    value={resolveBrandVisuals(sectionDraftSettings).headerLogoUrl}
+                                    onChange={(e) => {
+                                      setSectionDraftSettings({
+                                        ...sectionDraftSettings,
+                                        logo_url: e.target.value,
+                                        logo_dark_url: e.target.value,
+                                      });
+                                      setSaveState('dirty');
+                                    }}
+                                    placeholder="https://... or upload PNG / SVG logo"
+                                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-mono"
+                                  />
+                                </div>
+                              </div>
+
                               {/* Availability Badge Toggle + Text (Removed by default per Focus Mode) */}
                               <div className="p-3.5 rounded-2xl bg-white border border-zinc-200 space-y-3">
                                 <div className="flex items-center justify-between">
@@ -1982,6 +2070,112 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     setSaveState('dirty');
                                   }}
                                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
+                                />
+                              </div>
+
+                              {/* Footer Logo Upload / URL */}
+                              <div className="p-3.5 rounded-2xl bg-white border border-zinc-200 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <div className="text-xs font-extrabold text-[#141519]">
+                                      Footer Logo
+                                    </div>
+                                    <div className="text-[11px] text-zinc-500">
+                                      Upload a custom footer logo (falls back to Header Logo or Brand Name when empty).
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <label className="px-3 py-1.5 rounded-full bg-[#141519] hover:bg-zinc-800 text-white text-[11px] font-extrabold cursor-pointer inline-flex items-center gap-1.5">
+                                      <Upload className="w-3.5 h-3.5" />
+                                      <span>Upload Logo</span>
+                                      <input
+                                        type="file"
+                                        accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          if (!file) return;
+                                          handleFileUploadToCallback(file, (url) => {
+                                            setSectionDraftSettings((prev) =>
+                                              prev
+                                                ? {
+                                                    ...prev,
+                                                    footer_logo_url: url,
+                                                  }
+                                                : prev
+                                            );
+                                            setSaveState('dirty');
+                                            notify('Footer logo uploaded — click Save Section to publish');
+                                          });
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                    {sectionDraftSettings.footer_logo_url && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSectionDraftSettings({
+                                            ...sectionDraftSettings,
+                                            footer_logo_url: '',
+                                          });
+                                          setSaveState('dirty');
+                                        }}
+                                        className="px-2.5 py-1.5 rounded-full bg-zinc-100 hover:bg-red-50 hover:text-red-600 text-zinc-600 text-[11px] font-bold cursor-pointer"
+                                      >
+                                        Clear
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2.5">
+                                  {resolveBrandVisuals(sectionDraftSettings).footerLogoUrl && (
+                                    <div className="h-10 px-3 rounded-xl bg-[#090A08] border border-zinc-800 flex items-center justify-center shrink-0">
+                                      <img
+                                        src={resolveBrandVisuals(sectionDraftSettings).footerLogoUrl}
+                                        alt="Footer logo preview"
+                                        className="h-6 w-auto max-w-[110px] object-contain"
+                                      />
+                                    </div>
+                                  )}
+                                  <input
+                                    type="text"
+                                    data-testid="cms-footer-logo-input"
+                                    value={sectionDraftSettings.footer_logo_url ?? ''}
+                                    onChange={(e) => {
+                                      setSectionDraftSettings({
+                                        ...sectionDraftSettings,
+                                        footer_logo_url: e.target.value,
+                                      });
+                                      setSaveState('dirty');
+                                    }}
+                                    placeholder="Leave blank to inherit Header Logo"
+                                    className="w-full px-3 py-2 rounded-xl bg-zinc-50 border border-zinc-200 text-xs font-mono"
+                                  />
+                                </div>
+                              </div>
+
+                              {/* Footer Opaced Background Name Below */}
+                              <div>
+                                <label className="block text-xs font-extrabold text-[#141519] mb-1">
+                                  Footer Opaced Name Below (Background Watermark)
+                                </label>
+                                <p className="text-[11px] text-zinc-500 mb-1.5">
+                                  Large low-opacity brand name displayed at the very bottom of the footer. Leave blank to use Brand Name.
+                                </p>
+                                <input
+                                  type="text"
+                                  data-testid="cms-footer-watermark-input"
+                                  value={sectionDraftSettings.footer_watermark_text ?? ''}
+                                  onChange={(e) => {
+                                    setSectionDraftSettings({
+                                      ...sectionDraftSettings,
+                                      footer_watermark_text: e.target.value,
+                                    });
+                                    setSaveState('dirty');
+                                  }}
+                                  placeholder={sectionDraftSettings.brand_name || 'MIDECOYS PHOTOGRAPHY'}
+                                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs font-semibold uppercase tracking-wide"
                                 />
                               </div>
 
@@ -3479,9 +3673,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   )}
                                 <div className="w-full p-4 rounded-2xl bg-[#151813] border border-white/10 space-y-3">
                                   <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="text-sm font-black tracking-tight text-white">
-                                      {sectionDraftSettings.brand_name}
-                                    </span>
+                                    {resolveBrandVisuals(sectionDraftSettings).headerLogoUrl ? (
+                                      <img
+                                        src={resolveBrandVisuals(sectionDraftSettings).headerLogoUrl}
+                                        alt={sectionDraftSettings.brand_name}
+                                        className="h-6 w-auto max-w-[120px] object-contain"
+                                      />
+                                    ) : (
+                                      <span className="text-sm font-black tracking-tight text-white">
+                                        {sectionDraftSettings.brand_name}
+                                      </span>
+                                    )}
                                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
                                       {content.navigation
                                         .filter((n) => n.visibility !== false)
@@ -3523,9 +3725,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {editingSection.section_type === 'footer' && (
                               <div className="space-y-5">
                                 <div className="space-y-2 border-b border-white/10 pb-4">
-                                  <div className="text-lg font-black text-white">
-                                    {sectionDraftSettings.brand_name}
-                                  </div>
+                                  {resolveBrandVisuals(sectionDraftSettings).footerLogoUrl ? (
+                                    <img
+                                      src={resolveBrandVisuals(sectionDraftSettings).footerLogoUrl}
+                                      alt={sectionDraftSettings.brand_name}
+                                      className="h-7 w-auto max-w-[140px] object-contain"
+                                    />
+                                  ) : (
+                                    <div className="text-lg font-black text-white">
+                                      {sectionDraftSettings.brand_name}
+                                    </div>
+                                  )}
                                   <p className="text-xs text-zinc-400 max-w-md">
                                     {sectionDraftSettings.footer_tagline ||
                                       sectionDraftSettings.tagline ||
@@ -3556,7 +3766,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </div>
                                 {sectionDraftSettings.footer_show_watermark !== false && (
                                   <div className="text-3xl font-black uppercase tracking-tighter text-white/10 select-none">
-                                    {sectionDraftSettings.brand_name.toUpperCase()}
+                                    {(
+                                      sectionDraftSettings.footer_watermark_text?.trim() ||
+                                      sectionDraftSettings.brand_name
+                                    ).toUpperCase()}
                                   </div>
                                 )}
                               </div>
@@ -3762,9 +3975,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         <div>
                                           <div className="text-xs font-extrabold text-white">
                                             {pkg.name}
-                                          </div>
-                                          <div className="text-[11px] text-zinc-400">
-                                            {pkg.timeframe_label}
                                           </div>
                                         </div>
                                         <div className="text-sm font-black text-[#C5FF3D]">
@@ -5139,7 +5349,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <div className="space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 truncate">
-                                    {pkg.category || 'Commercial'} · {pkg.timeframe_label}
+                                    {pkg.category || 'Commercial'}
                                   </span>
                                   {pkg.is_popular && (
                                     <span className="px-2 py-0.5 rounded-full bg-[#C5FF3D]/30 text-[#141519] text-[11px] font-extrabold shrink-0">
@@ -5288,7 +5498,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             } else {
                               await createPackage(payload);
                             }
-                            await revalidateCache();
                             setEditingPackage(null);
                             notify('Photography package published');
                           }}
@@ -5466,9 +5675,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </span>
                             )}
                           </div>
-                          <span className="block text-[11px] font-bold text-[#C5FF3D] uppercase">
-                            {editingPackage.timeframe_label}
-                          </span>
                           <h3 className="text-xl font-bold font-display">{editingPackage.name || 'Package'}</h3>
                           <div className="text-3xl font-bold font-display tabular-nums">
                             {content.settings.currency_symbol}
@@ -6000,13 +6206,241 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       />
                     </div>
 
+                    {/* Logos, Footer Opaced Name & Favicon */}
+                    <div className="pt-3 border-t border-zinc-200 space-y-3">
+                      <div>
+                        <h4 className="text-xs font-extrabold text-[#141519]">
+                          Brand Logos, Footer Watermark &amp; Favicon
+                        </h4>
+                        <p className="text-[11px] text-zinc-500">
+                          Upload custom logos for the header and footer, customize the opaced name at the bottom of the footer, or replace the default MC favicon.
+                        </p>
+                      </div>
+
+                      {/* Main Site Logo */}
+                      <div className="p-3 rounded-xl bg-white border border-zinc-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-extrabold text-[#141519]">
+                            Main Site Logo (Header)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <label className="px-2.5 py-1 rounded-full bg-[#141519] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1">
+                              <Upload className="w-3 h-3" />
+                              <span>Upload</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  handleFileUploadToCallback(file, (url) => {
+                                    setSettingsDraft((prev) => ({
+                                      ...(prev || content.settings),
+                                      logo_url: url,
+                                      logo_dark_url: url,
+                                    }));
+                                    notify('Site logo uploaded — click Save & Publish');
+                                  });
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                            {resolveBrandVisuals(settingsDraft || content.settings).headerLogoUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSettingsDraft({
+                                    ...(settingsDraft || content.settings),
+                                    logo_url: '',
+                                    logo_dark_url: '',
+                                    logo_light_url: '',
+                                  })
+                                }
+                                className="px-2 py-1 rounded-full bg-zinc-100 hover:bg-red-50 hover:text-red-600 text-[11px] font-bold cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {resolveBrandVisuals(settingsDraft || content.settings).headerLogoUrl && (
+                            <div className="h-9 px-2.5 rounded-lg bg-[#090A08] flex items-center justify-center shrink-0">
+                              <img
+                                src={resolveBrandVisuals(settingsDraft || content.settings).headerLogoUrl}
+                                alt="Main logo preview"
+                                className="h-5 w-auto max-w-[100px] object-contain"
+                              />
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            data-testid="settings-logo-url-input"
+                            value={resolveBrandVisuals(settingsDraft || content.settings).headerLogoUrl}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...(settingsDraft || content.settings),
+                                logo_url: e.target.value,
+                                logo_dark_url: e.target.value,
+                              })
+                            }
+                            placeholder="Logo URL (leave blank to use Brand Name text)"
+                            className="w-full px-3 py-1.5 rounded-lg bg-zinc-50 border border-zinc-200 text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Footer Logo */}
+                      <div className="p-3 rounded-xl bg-white border border-zinc-200 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="text-xs font-extrabold text-[#141519]">
+                            Footer Logo
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <label className="px-2.5 py-1 rounded-full bg-[#141519] text-white text-[11px] font-bold cursor-pointer inline-flex items-center gap-1">
+                              <Upload className="w-3 h-3" />
+                              <span>Upload</span>
+                              <input
+                                type="file"
+                                accept="image/png,image/svg+xml,image/webp,image/jpeg"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  handleFileUploadToCallback(file, (url) => {
+                                    setSettingsDraft((prev) => ({
+                                      ...(prev || content.settings),
+                                      footer_logo_url: url,
+                                    }));
+                                    notify('Footer logo uploaded — click Save & Publish');
+                                  });
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                            {(settingsDraft || content.settings).footer_logo_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSettingsDraft({
+                                    ...(settingsDraft || content.settings),
+                                    footer_logo_url: '',
+                                  })
+                                }
+                                className="px-2 py-1 rounded-full bg-zinc-100 hover:bg-red-50 hover:text-red-600 text-[11px] font-bold cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {resolveBrandVisuals(settingsDraft || content.settings).footerLogoUrl && (
+                            <div className="h-9 px-2.5 rounded-lg bg-[#090A08] flex items-center justify-center shrink-0">
+                              <img
+                                src={resolveBrandVisuals(settingsDraft || content.settings).footerLogoUrl}
+                                alt="Footer logo preview"
+                                className="h-5 w-auto max-w-[100px] object-contain"
+                              />
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            data-testid="settings-footer-logo-url-input"
+                            value={(settingsDraft || content.settings).footer_logo_url ?? ''}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...(settingsDraft || content.settings),
+                                footer_logo_url: e.target.value,
+                              })
+                            }
+                            placeholder="Optional separate footer logo URL (inherits Main Site Logo if blank)"
+                            className="w-full px-3 py-1.5 rounded-lg bg-zinc-50 border border-zinc-200 text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Footer Opaced Name + Favicon */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-extrabold mb-1">
+                            Footer Opaced Name Below
+                          </label>
+                          <input
+                            type="text"
+                            data-testid="settings-footer-watermark-input"
+                            value={(settingsDraft || content.settings).footer_watermark_text ?? ''}
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...(settingsDraft || content.settings),
+                                footer_watermark_text: e.target.value,
+                              })
+                            }
+                            placeholder={(settingsDraft || content.settings).brand_name || 'MIDECOYS PHOTOGRAPHY'}
+                            className="w-full px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs font-semibold uppercase"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-xs font-extrabold">
+                              Browser Favicon (Default: MC)
+                            </label>
+                            <label className="text-[11px] font-bold text-[#141519] hover:underline cursor-pointer">
+                              Upload
+                              <input
+                                type="file"
+                                accept="image/svg+xml,image/png,image/x-icon,image/webp"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  handleFileUploadToCallback(file, (url) => {
+                                    setSettingsDraft((prev) => ({
+                                      ...(prev || content.settings),
+                                      favicon_url: url,
+                                    }));
+                                    notify('Favicon uploaded — click Save & Publish');
+                                  });
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <img
+                              src={resolveBrandVisuals(settingsDraft || content.settings).faviconUrl}
+                              alt="Favicon preview"
+                              className="w-8 h-8 rounded-lg border border-zinc-200 object-contain bg-[#090A08] shrink-0"
+                            />
+                            <input
+                              type="text"
+                              value={
+                                resolveBrandVisuals(settingsDraft || content.settings).faviconUrl === '/icon.svg'
+                                  ? ''
+                                  : resolveBrandVisuals(settingsDraft || content.settings).faviconUrl
+                              }
+                              onChange={(e) =>
+                                setSettingsDraft({
+                                  ...(settingsDraft || content.settings),
+                                  favicon_url: e.target.value,
+                                })
+                              }
+                              placeholder="/icon.svg (MC)"
+                              className="w-full px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs font-mono"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="pt-1 flex justify-end">
                       <button
                         type="button"
+                        data-testid="settings-brand-save-btn"
                         onClick={async () => {
                           if (settingsDraft) {
                             await updateSettings(settingsDraft);
-                            await revalidateCache();
                           }
                           notify('Brand & contact information saved');
                         }}
@@ -6057,20 +6491,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <input
                         type="text"
                         value={
-                          (settingsDraft || content.settings).whatsapp_number ||
                           (settingsDraft || content.settings).contact_whatsapp ||
+                          (settingsDraft || content.settings).whatsapp_number ||
                           ''
                         }
                         onChange={(e) =>
                           setSettingsDraft({
                             ...(settingsDraft || content.settings),
-                            whatsapp_number: e.target.value,
                             contact_whatsapp: e.target.value,
+                            whatsapp_number: e.target.value,
                             chat_owner_whatsapp: e.target.value,
                             contact_phone: e.target.value,
                           })
                         }
-                        placeholder="+5581900002418"
+                        placeholder="+234 803 000 0000"
                         className="w-full px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
                       />
                     </div>
@@ -6189,7 +6623,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={async () => {
                           if (settingsDraft) {
                             await updateSettings(settingsDraft);
-                            await revalidateCache();
                           }
                           notify('WhatsApp & Email settings published');
                         }}
@@ -6301,6 +6734,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           className="w-full px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
                         />
                       </div>
+                      <div>
+                        <label className="block text-xs font-extrabold mb-1">
+                          Footer Opaced Name Below
+                        </label>
+                        <input
+                          type="text"
+                          value={(settingsDraft || content.settings).footer_watermark_text || ''}
+                          onChange={(e) =>
+                            setSettingsDraft({
+                              ...(settingsDraft || content.settings),
+                              footer_watermark_text: e.target.value,
+                            })
+                          }
+                          placeholder={(settingsDraft || content.settings).brand_name || 'MIDECOYS PHOTOGRAPHY'}
+                          className="w-full px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs font-semibold uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-extrabold mb-1">
+                          Footer Logo URL
+                        </label>
+                        <input
+                          type="text"
+                          value={(settingsDraft || content.settings).footer_logo_url || ''}
+                          onChange={(e) =>
+                            setSettingsDraft({
+                              ...(settingsDraft || content.settings),
+                              footer_logo_url: e.target.value,
+                            })
+                          }
+                          placeholder="Optional footer logo URL"
+                          className="w-full px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs font-mono"
+                        />
+                      </div>
                     </div>
 
                     <div className="flex justify-end">
@@ -6309,7 +6776,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={async () => {
                           if (settingsDraft) {
                             await updateSettings(settingsDraft);
-                            await revalidateCache();
                           }
                           notify('Header & Footer settings published');
                         }}
@@ -6358,7 +6824,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={async () => {
                           if (settingsDraft) {
                             await updateSettings(settingsDraft);
-                            await revalidateCache();
                           }
                           notify('SEO metadata published');
                         }}
@@ -6413,7 +6878,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={async () => {
                           if (themeDraft) {
                             await updateTheme(themeDraft);
-                            await revalidateCache();
                           }
                           notify('Theme settings updated');
                         }}

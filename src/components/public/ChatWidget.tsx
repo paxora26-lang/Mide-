@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { motion } from 'motion/react';
 import { useCMS } from '../../context/CMSContext';
-import { buildWhatsAppClickToChatUrl } from '../../utils/logic';
+import {
+  buildWhatsAppClickToChatUrl,
+  resolveStudioWhatsAppNumber,
+} from '../../utils/logic';
 
 export const SELECTED_PACKAGE_STORAGE_KEY = 'davi_selected_package_v1';
 export const PACKAGE_SELECTED_EVENT = 'davi:package-selected';
@@ -69,11 +72,7 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
 
   const activePackage = propSelectedPackage || storedPackage;
 
-  const rawPhone =
-    settings.whatsapp_number ||
-    settings.chat_owner_whatsapp ||
-    settings.contact_whatsapp ||
-    '5581900002418';
+  const rawPhone = resolveStudioWhatsAppNumber(settings);
 
   const rawDefaultMessage =
     settings.whatsapp_default_message ||

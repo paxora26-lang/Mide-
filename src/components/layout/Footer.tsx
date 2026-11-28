@@ -5,6 +5,8 @@ import { sanitizeWhatsAppNumber } from '../../utils/logic';
 
 export interface FooterProps {
   brandName?: string;
+  logoUrl?: string;
+  watermarkText?: string;
   tagline?: string;
   contactEmail?: string;
   contactWhatsapp?: string;
@@ -23,6 +25,8 @@ export interface FooterProps {
 
 export const Footer: React.FC<FooterProps> = ({
   brandName = 'davi.arraes',
+  logoUrl = '',
+  watermarkText = '',
   tagline = 'Signature photography, lighting direction, and visual systems for authentic brands and real stories.',
   contactEmail = 'oi@daviarraes.com.br',
   contactWhatsapp = '(81) 90000-2418',
@@ -38,6 +42,11 @@ export const Footer: React.FC<FooterProps> = ({
   onNavigate,
   onOpenEmailGuide,
 }) => {
+  const [logoError, setLogoError] = React.useState(false);
+
+  React.useEffect(() => {
+    setLogoError(false);
+  }, [logoUrl]);
   const defaultNav = [
     { label: 'About', url: '/about' },
     { label: 'Services', url: '/services' },
@@ -78,9 +87,20 @@ export const Footer: React.FC<FooterProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('/')}
+                aria-label={brandName}
+                data-testid="footer-brand"
                 className="min-h-[44px] sm:min-h-0 inline-flex items-center text-xl sm:text-2xl font-semibold tracking-normal text-[#F6F7F3] font-display hover:text-[#C5FF3D] transition-colors cursor-pointer text-left"
               >
-                {brandName}
+                {logoUrl && !logoError ? (
+                  <img
+                    src={logoUrl}
+                    alt={brandName}
+                    onError={() => setLogoError(true)}
+                    className="h-8 sm:h-10 w-auto max-w-[180px] sm:max-w-[220px] object-contain"
+                  />
+                ) : (
+                  brandName
+                )}
               </button>
               <p className="text-xs sm:text-sm text-[#A9AEA4] max-w-sm lg:max-w-xs leading-relaxed text-left">
                 {tagline}
@@ -196,10 +216,11 @@ export const Footer: React.FC<FooterProps> = ({
         {showWatermark !== false && (
           <div
             aria-hidden="true"
+            data-testid="footer-watermark"
             className="pt-2 sm:pt-3 select-none pointer-events-none overflow-hidden text-left"
           >
             <span className="block font-display font-semibold uppercase text-[10.5vw] sm:text-[9.2vw] lg:text-[7.5rem] leading-[0.88] tracking-[0.02em] text-white/[0.03] whitespace-nowrap">
-              {brandName.toUpperCase()}
+              {(watermarkText?.trim() || brandName).toUpperCase()}
             </span>
           </div>
         )}

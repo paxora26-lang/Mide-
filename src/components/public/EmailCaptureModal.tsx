@@ -121,19 +121,38 @@ export const EmailCaptureModal: React.FC<EmailCaptureModalProps> = ({
       return;
     }
 
-    const timer = window.setTimeout(() => {
+    let timer: number | undefined;
+
+    const scheduleOpen = () => {
       if (hasAutoTriggeredRef.current) return;
-      hasAutoTriggeredRef.current = true;
-      try {
-        localStorage.setItem(STORAGE_KEY_LAST_SHOWN, new Date().toISOString());
-      } catch {
-        // Ignore storage write errors
-      }
-      setIsOpen(true);
-    }, captureDelayMs);
+      timer = window.setTimeout(() => {
+        if (hasAutoTriggeredRef.current) return;
+        hasAutoTriggeredRef.current = true;
+        try {
+          localStorage.setItem(STORAGE_KEY_LAST_SHOWN, new Date().toISOString());
+        } catch {
+          // Ignore storage write errors
+        }
+        setIsOpen(true);
+      }, captureDelayMs);
+    };
+
+    const isIntroActive =
+      Boolean((window as unknown as { __midecoysIntroActive?: boolean }).__midecoysIntroActive) ||
+      Boolean(document.getElementById('midecoys-intro'));
+
+    if (isIntroActive) {
+      window.addEventListener('midecoys:intro:closed', scheduleOpen, { once: true });
+      return () => {
+        window.removeEventListener('midecoys:intro:closed', scheduleOpen);
+        if (timer !== undefined) window.clearTimeout(timer);
+      };
+    }
+
+    scheduleOpen();
 
     return () => {
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [forceOpen, isAutoCaptureEnabled, captureDelayMs]);
 

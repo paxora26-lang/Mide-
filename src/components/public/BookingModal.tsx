@@ -12,6 +12,7 @@ import {
   formatCurrency,
   getPackageCategories,
   normalizeNairaSymbol,
+  resolveStudioWhatsAppNumber,
   selectPublishedContent,
   validateEnquiry,
   BookingWhatsAppPayload,
@@ -198,11 +199,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
     const resolved = resolveCurrentSelection(formData.selection_value);
 
-    const rawPhone =
-      settings.whatsapp_number ||
-      settings.chat_owner_whatsapp ||
-      settings.contact_whatsapp ||
-      '5581900002418';
+    const rawPhone = resolveStudioWhatsAppNumber(settings);
 
     const whatsappPayload: BookingWhatsAppPayload = {
       phone: rawPhone,

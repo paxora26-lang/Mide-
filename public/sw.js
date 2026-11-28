@@ -1,9 +1,7 @@
-const CACHE_VERSION = 'davi-arraes-studio-v2';
+const CACHE_VERSION = 'midecoys-studio-v3';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
-const PUBLIC_DATA_CACHE = `${CACHE_VERSION}-public-data`;
 
 const PRECACHE_ASSETS = [
-  '/',
   '/offline.html',
   '/manifest.webmanifest',
   '/icon.svg',
@@ -20,15 +18,16 @@ const PRECACHE_ASSETS = [
   '/assets/studio/case-casa-caju.svg',
 ];
 
-// Security rule: NEVER cache private admin routes, admin APIs, inquiry submissions, or bookings
+// Never intercept or cache ANY API requests, admin routes, or live CMS data
 function isPrivateOrUncacheable(url, requestMethod) {
   if (requestMethod !== 'GET') return true;
   const pathname = url.pathname;
   if (
+    pathname.startsWith('/api/') ||
     pathname.startsWith('/cmssuperadmin2026') ||
-    pathname.startsWith('/api/admin') ||
-    pathname.startsWith('/api/enquiries') ||
-    pathname.startsWith('/api/bookings')
+    pathname.startsWith('/@vite') ||
+    pathname.startsWith('/@fs') ||
+    pathname.includes('hot-update')
   ) {
     return true;
   }
@@ -52,7 +51,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((k) => k !== STATIC_CACHE && k !== PUBLIC_DATA_CACHE)
+            .filter((k) => k !== STATIC_CACHE)
             .map((k) => caches.delete(k))
         )
       )
@@ -60,54 +59,28 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Never intercept cross-origin mutations or private admin/inquiry endpoints
-  if (isPrivateOrUncacheable(url, request.method)) {
+  // Never intercept cross-origin requests, mutations, or ANY /api/ or admin routes
+  if (url.origin !== self.location.origin || isPrivateOrUncacheable(url, request.method)) {
     return;
   }
 
-  // 1. Public CMS Read Endpoint: Network-First so published edits & new portfolio photos appear immediately
-  if (url.pathname === '/api/cms/public') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(PUBLIC_DATA_CACHE).then((cache) => cache.put(request, clone));
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cached = await caches.match(request);
-          if (cached) return cached;
-          return new Response(JSON.stringify({ offline: true }), {
-            status: 503,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        })
-    );
-    return;
-  }
-
-  // 2. HTML Page Navigation: Network-First with fallback to cached shell or /offline.html
+  // HTML Page Navigation: Always Network-First with cache: 'no-store', falling back to /offline.html
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.status === 200 && !url.pathname.startsWith('/cmssuperadmin2026')) {
-            const clone = response.clone();
-            caches.open(STATIC_CACHE).then((cache) => cache.put('/', clone));
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cachedRoot = await caches.match('/');
-          if (cachedRoot) return cachedRoot;
-          return caches.match('/offline.html');
-        })
+      fetch(request, { cache: 'no-store' }).catch(async () => {
+        const offline = await caches.match('/offline.html');
+        return offline || Response.error();
+      })
     );
     return;
   }

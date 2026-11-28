@@ -25,6 +25,9 @@ import {
   shouldShowEntryPopup,
   parseBulkImageUrls,
   mergeGalleryImages,
+  resolveBrandVisuals,
+  resolveStudioWhatsAppNumber,
+  resolveStudioWhatsAppDisplay,
 } from './logic.js';
 import { PortfolioProjectSchema, SiteSettingsSchema, PackageSchema } from '../lib/schemas.js';
 import { INITIAL_CONTENT } from '../lib/initialData.js';
@@ -108,24 +111,24 @@ test('buildWhatsAppClickToChatUrl builds official wa.me links with and without s
 
 test('buildBookingWhatsAppUrl formats exact details based on selected work category or package', () => {
   const categoryUrl = buildBookingWhatsAppUrl({
-    phone: '(81) 90000-2418',
-    brandName: 'davi.arraes',
+    phone: '0803 555 0199',
+    brandName: 'Midecoys Photography',
     clientName: 'Clara Monteiro',
     clientEmail: 'clara@studio.com',
     selectionType: 'category',
     selectedLabel: 'Weddings',
     categoryName: 'Weddings',
     preferredDate: '2026-12-18',
-    message: 'Full-day editorial wedding coverage in Recife.',
+    message: 'Full-day editorial wedding coverage in Lagos.',
   });
 
-  assert.ok(categoryUrl.startsWith('https://wa.me/5581900002418?text='));
+  assert.ok(categoryUrl.startsWith('https://wa.me/2348035550199?text='));
   const decodedCategory = decodeURIComponent(categoryUrl.split('?text=')[1]);
   assert.ok(decodedCategory.includes('• Name: Clara Monteiro'));
   assert.ok(decodedCategory.includes('• Email: clara@studio.com'));
   assert.ok(decodedCategory.includes('• Category of Work: Weddings'));
   assert.ok(decodedCategory.includes('• Target Date: 2026-12-18'));
-  assert.ok(decodedCategory.includes('• Project Scope & Timeline: Full-day editorial wedding coverage in Recife.'));
+  assert.ok(decodedCategory.includes('• Project Scope & Timeline: Full-day editorial wedding coverage in Lagos.'));
 
   const pkgMessage = buildBookingWhatsAppMessage({
     brandName: 'davi.arraes',
@@ -606,6 +609,154 @@ test('Selected Work supports adding, validating, and persisting at least 50+ gal
     const reloaded = new CMSDataService(tmpFile);
     const found = reloaded.getPublishedContent().portfolio.find((p) => p.id === created.id);
     assert.equal(found?.gallery_images.length, 61);
+  } finally {
+    if (fs.existsSync(tmpFile)) {
+      fs.unlinkSync(tmpFile);
+    }
+  }
+});
+
+test('Brand visuals resolve header logo, footer logo, opaced footer watermark name, and MC favicon with persistence', async () => {
+  // 1. Defaults & legacy placeholder cleanup
+  const defaults = resolveBrandVisuals({
+    brand_name: 'Midecoys Photography',
+    logo_dark_url: '/assets/studio/photographer-portrait.svg',
+    logo_light_url: '/assets/studio/photographer-portrait.svg',
+    favicon_url: '/favicon.ico',
+  });
+  assert.equal(defaults.headerLogoUrl, '');
+  assert.equal(defaults.footerLogoUrl, '');
+  assert.equal(defaults.footerWatermarkText, 'Midecoys Photography');
+  assert.equal(defaults.faviconUrl, '/icon.svg');
+
+  // 2. Footer logo falls back to header logo when footer_logo_url is blank
+  const inheritedFooter = resolveBrandVisuals({
+    brand_name: 'Midecoys Photography',
+    logo_url: '/uploads/main-logo.png',
+  });
+  assert.equal(inheritedFooter.headerLogoUrl, '/uploads/main-logo.png');
+  assert.equal(inheritedFooter.footerLogoUrl, '/uploads/main-logo.png');
+
+  // 3. Independent footer logo & custom opaced watermark name override cleanly
+  const customized = resolveBrandVisuals({
+    brand_name: 'Midecoys Photography',
+    logo_url: '/uploads/header-logo.png',
+    footer_logo_url: '/uploads/footer-logo.svg',
+    footer_watermark_text: 'MIDECOYS STUDIO',
+    favicon_url: '/uploads/mc-custom.png',
+  });
+  assert.equal(customized.headerLogoUrl, '/uploads/header-logo.png');
+  assert.equal(customized.footerLogoUrl, '/uploads/footer-logo.svg');
+  assert.equal(customized.footerWatermarkText, 'MIDECOYS STUDIO');
+  assert.equal(customized.faviconUrl, '/uploads/mc-custom.png');
+
+  // 4. normalizeSettingsPatch syncs logo_url <-> logo_dark_url and SiteSettingsSchema validates all fields
+  const synced = normalizeSettingsPatch(INITIAL_CONTENT.settings, {
+    logo_url: '/uploads/brand-mark.svg',
+    footer_logo_url: '/uploads/footer-mark.svg',
+    footer_watermark_text: 'MIDECOYS',
+  });
+  assert.equal(synced.logo_url, '/uploads/brand-mark.svg');
+  assert.equal(synced.logo_dark_url, '/uploads/brand-mark.svg');
+  assert.equal(synced.footer_logo_url, '/uploads/footer-mark.svg');
+  assert.equal(synced.footer_watermark_text, 'MIDECOYS');
+
+  const parsed = SiteSettingsSchema.safeParse({
+    logo_url: '/uploads/brand-mark.svg',
+    footer_logo_url: '/uploads/footer-mark.svg',
+    footer_watermark_text: 'MIDECOYS',
+    favicon_url: '/icon.svg',
+  });
+  assert.equal(parsed.success, true);
+
+  // 5. CMSDataService persists all brand visual overrides cleanly
+  const tmpFile = path.join(os.tmpdir(), `cms-brand-visuals-${Date.now()}.json`);
+  try {
+    const svc = new CMSDataService(tmpFile);
+    await svc.updateSettings(
+      {
+        logo_url: '/uploads/header-logo.png',
+        footer_logo_url: '/uploads/footer-logo.png',
+        footer_watermark_text: 'MIDECOYS VISUALS',
+      },
+      'test-admin'
+    );
+    const reloaded = new CMSDataService(tmpFile);
+    const s = reloaded.getPublishedContent().settings;
+    assert.equal(s.logo_url, '/uploads/header-logo.png');
+    assert.equal(s.footer_logo_url, '/uploads/footer-logo.png');
+    assert.equal(s.footer_watermark_text, 'MIDECOYS VISUALS');
+  } finally {
+    if (fs.existsSync(tmpFile)) {
+      fs.unlinkSync(tmpFile);
+    }
+  }
+});
+
+test('WhatsApp sanitization and resolution normalize Nigerian/international numbers and never open stale +55 foreign numbers', async () => {
+  // 1. Nigerian local 11-digit, 10-digit, +234 0..., 00234..., and corrupted 550... formats
+  assert.equal(sanitizeWhatsAppNumber('0803 555 0199'), '2348035550199');
+  assert.equal(sanitizeWhatsAppNumber('08123456789'), '2348123456789');
+  assert.equal(sanitizeWhatsAppNumber('8035550199'), '2348035550199');
+  assert.equal(sanitizeWhatsAppNumber('+234 0803 555 0199'), '2348035550199');
+  assert.equal(sanitizeWhatsAppNumber('002348035550199'), '2348035550199');
+  assert.equal(sanitizeWhatsAppNumber('5508035550199'), '2348035550199');
+
+  // 2. Explicit international numbers stay untouched
+  assert.equal(sanitizeWhatsAppNumber('+44 7700 900123'), '447700900123');
+  assert.equal(sanitizeWhatsAppNumber('+1 555 234 5678'), '15552345678');
+  assert.equal(sanitizeWhatsAppNumber('+55 (81) 90000-2418'), '5581900002418');
+
+  // 3. resolveStudioWhatsAppNumber prefers configured contact_whatsapp even if whatsapp_number still holds legacy Brazil default
+  const resolvedFromContact = resolveStudioWhatsAppNumber({
+    contact_whatsapp: '0809 111 2233',
+    whatsapp_number: '5581900002418',
+    chat_owner_whatsapp: '5581900002418',
+  });
+  assert.equal(resolvedFromContact, '2348091112233');
+  assert.equal(
+    resolveStudioWhatsAppDisplay({
+      contact_whatsapp: '0809 111 2233',
+      whatsapp_number: '5581900002418',
+    }),
+    '0809 111 2233'
+  );
+
+  // 4. normalizeSettingsPatch syncs Nigerian local number across all WhatsApp fields cleanly
+  const synced = normalizeSettingsPatch(INITIAL_CONTENT.settings, {
+    contact_whatsapp: '0803 777 8899',
+    whatsapp_number: '0803 777 8899',
+    chat_owner_whatsapp: '0803 777 8899',
+  });
+  assert.equal(synced.contact_whatsapp, '0803 777 8899');
+  assert.equal(synced.whatsapp_number, '2348037778899');
+  assert.equal(synced.chat_owner_whatsapp, '2348037778899');
+
+  // 5. CMSDataService auto-heals stale Brazil default on load & updates settings rapidly with fresh ETag
+  const tmpFile = path.join(os.tmpdir(), `cms-wa-fast-${Date.now()}.json`);
+  try {
+    const staleState = JSON.parse(JSON.stringify(INITIAL_CONTENT));
+    staleState.settings.contact_whatsapp = '0805 222 3344';
+    staleState.settings.whatsapp_number = '5581900002418';
+    staleState.settings.chat_owner_whatsapp = '5581900002418';
+    fs.writeFileSync(tmpFile, JSON.stringify(staleState, null, 2), 'utf-8');
+
+    const svc = new CMSDataService(tmpFile);
+    const healed = svc.getPublishedContent().settings;
+    assert.equal(healed.whatsapp_number, '2348052223344');
+    assert.equal(healed.chat_owner_whatsapp, '2348052223344');
+
+    const beforePayload = svc.getCachedPublishedPayload();
+    const t0 = Date.now();
+    await svc.updateSettings({ contact_whatsapp: '0814 999 0011' }, 'test-admin');
+    const elapsedMs = Date.now() - t0;
+    assert.ok(elapsedMs < 250, `Expected fast local CMS save (<250ms), got ${elapsedMs}ms`);
+
+    const afterPayload = svc.getCachedPublishedPayload(beforePayload.etag);
+    assert.equal(afterPayload.notModified, false);
+    assert.notEqual(afterPayload.etag, beforePayload.etag);
+    const parsedAfter = JSON.parse(afterPayload.jsonString);
+    assert.equal(parsedAfter.settings.whatsapp_number, '2348149990011');
   } finally {
     if (fs.existsSync(tmpFile)) {
       fs.unlinkSync(tmpFile);

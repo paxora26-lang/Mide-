@@ -98,7 +98,7 @@ export function getSupabaseDiagnostics(): SupabaseDiagnostics {
   };
 }
 
-const SUPABASE_FETCH_TIMEOUT_MS = 4500;
+const SUPABASE_FETCH_TIMEOUT_MS = 2500;
 const SUPABASE_COOLDOWN_MS = 30_000;
 let supabaseBackoffUntil = 0;
 
