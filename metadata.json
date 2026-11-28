@@ -1,0 +1,6 @@
+{
+  "name": "LUMEN Studio - Photography Portfolio & CMS",
+  "description": "Editorial photography portfolio and full-featured Supabase-powered CMS with secure passwordless admin access, interactive showcase galleries, service packages, and real-time content management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

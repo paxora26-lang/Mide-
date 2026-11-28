@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="pouchGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C99E76" />
+      <stop offset="55%" stop-color="#9A714C" />
+      <stop offset="100%" stop-color="#69482B" />
+    </linearGradient>
+  </defs>
+
+  <!-- Stark Black Studio Backdrop -->
+  <rect width="800" height="600" fill="#070707" />
+
+  <!-- Kraft Coffee Pouch (Matching Reference 2) -->
+  <g transform="translate(170, 50)">
+    <path d="M20,0 L440,0 L460,510 L0,510 Z" fill="url(#pouchGrad)" rx="12" />
+    <!-- Top Zip Seal Line -->
+    <line x1="15" y1="68" x2="445" y2="68" stroke="#7A5636" stroke-width="4" />
+    <line x1="15" y1="76" x2="445" y2="76" stroke="#D8B38E" stroke-width="2" />
+    <!-- Terracotta Sun Motif on Pouch -->
+    <circle cx="330" cy="270" r="64" fill="#8A4224" opacity="0.88" />
+    <!-- Subtle Mountain Ridge Emboss -->
+    <path d="M5,420 Q160,330 290,410 T455,390 L460,510 L0,510 Z" fill="#593B20" opacity="0.55" />
+  </g>
+</svg>

@@ -1,0 +1,1831 @@
+{
+  "settings": {
+    "id": "davi-arraes-settings-2026",
+    "brand_name": "davi.arraes",
+    "tagline": "Signature photography, lighting direction, and visual systems for authentic brands and real stories. From Recife across all of Brazil.",
+    "creator_name": "Davi Arraes",
+    "creator_role": "EDITORIAL & COMMERCIAL PHOTOGRAPHER · RECIFE/PE",
+    "location": "Recife/PE · available nationwide",
+    "coordinates": "08°03'S · 34°54'W",
+    "availability_status": "BOOKINGS OPEN · DEC",
+    "logo_light_url": "/assets/studio/photographer-portrait.svg",
+    "logo_dark_url": "/assets/studio/photographer-portrait.svg",
+    "favicon_url": "/favicon.ico",
+    "navbar_cta_label": "Request a Quote",
+    "navbar_guide_label": "Pricing Guide",
+    "navbar_show_guide_button": false,
+    "navbar_show_availability": false,
+    "hero_headline_prefix": "Hi, I'm Davi. I photograph",
+    "hero_headline_highlight": "stories",
+    "hero_headline_suffix": "people remember.",
+    "hero_subtitle": "Commercial photography, editorial weddings, portraits, and fashion campaigns for brands and people ready to look as iconic as they already are.",
+    "hero_primary_cta_text": "Request a Quote",
+    "hero_secondary_cta_text": "Explore Portfolio",
+    "hero_image_url": "/assets/studio/photographer-portrait.svg",
+    "hero_show_stamp": true,
+    "hero_stamp_text": "• AVAILABLE FOR PROJECTS • 2026",
+    "hero_show_floating_cards": true,
+    "hero_show_card_1": false,
+    "hero_card_1_title": "8 years",
+    "hero_card_1_subtitle": "of craft",
+    "hero_card_2_title": "+140 brands",
+    "hero_card_2_subtitle": "delivered since 2018",
+    "hero_card_3_title": "5.0 · 62",
+    "hero_card_3_subtitle": "client reviews",
+    "hero_show_featured_case": false,
+    "hero_featured_badge_label": "FEATURED CASE STUDY",
+    "studio_image_url": "/assets/studio/photographer-bw-studio.svg",
+    "marquee_items": [
+      "Commercial Photography",
+      "Weddings",
+      "Portraits",
+      "Fashion & Lookbooks",
+      "Product & Still Life",
+      "Lighting Direction"
+    ],
+    "announcement_text": "December & Q1 2027 Studio Bookings Now Open · Nationwide Production",
+    "announcement_enabled": false,
+    "about_headline": "Photography driven by art direction, not just aesthetics.",
+    "about_bio": "Before raising the camera or firing a strobe, I study the essence: who stands in front of the lens, who experiences the brand, and why that image needs to exist. That is how we craft a shoot that works in a fine art album, on a billboard, on Instagram, and on product packaging.",
+    "about_experience_years": 8,
+    "about_completed_projects": 140,
+    "about_satisfaction_rate": 100,
+    "about_packaging_count": 32,
+    "about_awards_count": 4,
+    "about_show_image_cards": true,
+    "about_show_stats": false,
+    "about_image_badge_text": "STUDIO · RECIFE",
+    "about_card_subtitle": "years elevating brands in Recife and across Brazil",
+    "about_signature_role": "Photographer & Creative Director since 2018",
+    "faq_headline_prefix": "Have any",
+    "faq_headline_highlight": "questions?",
+    "faq_subtitle": "Answers to the most common questions clients ask before booking a session or campaign.",
+    "cta_banner_headline": "Shall we plan your next shoot?",
+    "cta_banner_subheadline": "Share your project scope, product line, or event date. I reply within 24 business hours with a tailored creative direction and transparent quote.",
+    "cta_banner_button_text": "Book a Session Now",
+    "contact_email": "oi@daviarraes.com.br",
+    "contact_phone": "(81) 90000-2418",
+    "contact_whatsapp": "(81) 90000-2418",
+    "contact_instagram": "@daviarraes.photo",
+    "contact_location_text": "Recife/PE · available nationwide",
+    "footer_tagline": "Signature photography, lighting direction, and visual systems for authentic brands and real stories. From Recife across all of Brazil.",
+    "footer_copyright_text": "Studio Production",
+    "footer_credit_text": "Crafted in Recife · All rights reserved",
+    "footer_show_watermark": true,
+    "footer_show_guide_button": true,
+    "social_links": {
+      "instagram": "https://instagram.com/daviarraes.photo",
+      "whatsapp": "https://wa.me/5581900002418"
+    },
+    "currency_symbol": "₦",
+    "seo_title": "Davi Arraes · Commercial, Wedding, Portrait & Fashion Photography",
+    "seo_description": "Signature and commercial photography portfolio by Davi Arraes. Product shoots, editorial weddings, portraits, events, and fashion campaigns in Recife and nationwide.",
+    "seo_og_image": "/assets/studio/photographer-portrait.svg",
+    "welcome_email_subject": "Welcome to Davi Arraes Studio · Your Photography Guide & Package Details",
+    "welcome_email_body": "Hi {{name}}, thank you for connecting with Davi Arraes Photography Studio! We noted your interest in {{interest}} ({{package}}). Every session we produce combines intentional lighting direction, editorial color grading, and high-resolution delivery tailored to your goals. Reply directly to this email or message us in the live studio chat whenever you are ready to reserve your date.",
+    "welcome_email_cta_text": "Explore Selected Works & Packages",
+    "whatsapp_button_enabled": true,
+    "whatsapp_number": "5581900002418",
+    "whatsapp_default_message": "Hello! I'm interested in your photography services.",
+    "chat_widget_enabled": true,
+    "chat_welcome_message": "Hi! Welcome to Davi Arraes Studio. Tell me about the shoot or project you're planning—your message goes straight to Davi's WhatsApp and replies appear right here.",
+    "chat_offline_message": "We received your message! Davi has been notified on WhatsApp and will reply right here in this chat window or via email shortly.",
+    "chat_owner_whatsapp": "+5581900002418",
+    "section_order": [
+      "hero",
+      "marquee",
+      "about",
+      "services",
+      "cases",
+      "process",
+      "testimonials",
+      "packages",
+      "faq",
+      "cta_banner",
+      "contact"
+    ],
+    "updated_at": "2026-11-02T05:12:04.779Z"
+  },
+  "theme": {
+    "id": "theme-default-2026",
+    "background_primary": "#090A08",
+    "background_secondary": "#151813",
+    "bg_primary": "#090A08",
+    "bg_secondary": "#151813",
+    "card_surface": "#20231E",
+    "text_primary": "#F6F7F3",
+    "text_muted": "#A0A49B",
+    "accent_primary": "#C5FF3D",
+    "accent_color": "#C5FF3D",
+    "font_display": "Syne",
+    "font_body": "Plus Jakarta Sans",
+    "font_sans": "Plus Jakarta Sans",
+    "button_style": "pill",
+    "button_radius": "9999px",
+    "card_radius": "1.5rem",
+    "spacing_preset": "editorial-comfortable",
+    "motion_enabled": true,
+    "motion_intensity": "cinematic",
+    "section_reveal_preset": "fade-up",
+    "hero_entrance_preset": "cinematic",
+    "portfolio_transition_preset": "shared-layout",
+    "marquee_enabled": true,
+    "parallax_enabled": true,
+    "updated_at": "2026-11-02T05:12:04.780Z"
+  },
+  "navigation": [
+    {
+      "id": "nav-1",
+      "label": "About",
+      "url": "/about",
+      "position": 1,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "nav-2",
+      "label": "Services",
+      "url": "/services",
+      "position": 2,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "nav-3",
+      "label": "Portfolio",
+      "url": "/portfolio",
+      "position": 3,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "nav-4",
+      "label": "Pricing",
+      "url": "/packages",
+      "position": 4,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "nav-5",
+      "label": "FAQ",
+      "url": "/#faq",
+      "position": 5,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "pages": [
+    {
+      "id": "page-home",
+      "title": "Home · Davi Arraes Photography",
+      "slug": "/",
+      "seo_title": "Davi Arraes · Editorial, Wedding & Commercial Photography",
+      "seo_description": "High-impact signature and commercial photography in Recife and across Brazil.",
+      "publication_status": "published",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "page-about",
+      "title": "About the Studio",
+      "slug": "/about",
+      "seo_title": "About · Davi Arraes Photography",
+      "seo_description": "Discover 8 years of craft, studio lighting architecture, and our creative direction methodology.",
+      "publication_status": "published",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "page-portfolio",
+      "title": "Portfolio & Case Studies",
+      "slug": "/portfolio",
+      "seo_title": "Portfolio · Davi Arraes Photography",
+      "seo_description": "Curated gallery of commercial campaigns, product shoots, weddings, portraits, and fashion editorials.",
+      "publication_status": "published",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "page-services",
+      "title": "Photography Services",
+      "slug": "/services",
+      "seo_title": "Services · Davi Arraes Photography",
+      "seo_description": "Six specialized photography disciplines: weddings, portraits, products, fashion, events, and art direction.",
+      "publication_status": "published",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "page-packages",
+      "title": "Packages & Pricing",
+      "slug": "/packages",
+      "seo_title": "Transparent Packages · Davi Arraes Photography",
+      "seo_description": "Clear, fixed-rate photography packages with no hidden surprises for studio shoots and full productions.",
+      "publication_status": "published",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "page-contact",
+      "title": "Contact & Custom Quote",
+      "slug": "/contact",
+      "seo_title": "Request a Quote · Davi Arraes Photography",
+      "seo_description": "Request a custom quote for your photography session or commercial campaign. Response within 24 business hours.",
+      "publication_status": "published",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "pageSections": [
+    {
+      "id": "sec-1",
+      "page_id": "page-home",
+      "section_type": "hero",
+      "position": 1,
+      "enabled": true,
+      "content_json": {
+        "badge": "BOOKINGS OPEN · DEC"
+      },
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-2",
+      "page_id": "page-home",
+      "section_type": "marquee",
+      "position": 2,
+      "enabled": true,
+      "content_json": {
+        "items": [
+          "Commercial Photography",
+          "Weddings",
+          "Portraits",
+          "Fashion & Lookbooks",
+          "Product & Still Life",
+          "Lighting Direction"
+        ]
+      },
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-3",
+      "page_id": "page-home",
+      "section_type": "about",
+      "position": 3,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-4",
+      "page_id": "page-home",
+      "section_type": "services",
+      "position": 4,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-5",
+      "page_id": "page-home",
+      "section_type": "cases",
+      "position": 5,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-6",
+      "page_id": "page-home",
+      "section_type": "process",
+      "position": 6,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-7",
+      "page_id": "page-home",
+      "section_type": "testimonials",
+      "position": 7,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-8",
+      "page_id": "page-home",
+      "section_type": "packages",
+      "position": 8,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-9",
+      "page_id": "page-home",
+      "section_type": "faq",
+      "position": 9,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-10",
+      "page_id": "page-home",
+      "section_type": "cta_banner",
+      "position": 10,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "sec-11",
+      "page_id": "page-home",
+      "section_type": "contact",
+      "position": 11,
+      "enabled": true,
+      "content_json": {},
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "mediaAssets": [
+    {
+      "id": "asset-hero-portrait",
+      "storage_path": "portfolio-public/studio/photographer-portrait.svg",
+      "url": "/assets/studio/photographer-portrait.svg",
+      "alt_text": "Studio portrait of photographer Davi Arraes with signature lime rim lighting",
+      "width": 800,
+      "height": 1000,
+      "file_size_bytes": 48200,
+      "mime_type": "image/svg+xml",
+      "tags": [
+        "hero",
+        "portrait",
+        "studio"
+      ],
+      "folder": "studio",
+      "is_private": false,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "asset-studio-bw",
+      "storage_path": "portfolio-public/studio/photographer-bw-studio.svg",
+      "url": "/assets/studio/photographer-bw-studio.svg",
+      "alt_text": "Photographer Davi Arraes reviewing contact sheets in black and white studio",
+      "width": 800,
+      "height": 1000,
+      "file_size_bytes": 42100,
+      "mime_type": "image/svg+xml",
+      "tags": [
+        "about",
+        "bw",
+        "studio"
+      ],
+      "folder": "studio",
+      "is_private": false,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "asset-case-marete",
+      "storage_path": "portfolio-public/cases/case-marete.svg",
+      "url": "/assets/studio/case-marete.svg",
+      "alt_text": "Commercial still-life photography of Mareté craft beer cans with rim lighting",
+      "width": 1200,
+      "height": 800,
+      "file_size_bytes": 64000,
+      "mime_type": "image/svg+xml",
+      "tags": [
+        "commercial",
+        "beverage",
+        "still"
+      ],
+      "folder": "portfolio",
+      "is_private": false,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "asset-case-grao-miudo",
+      "storage_path": "portfolio-public/cases/case-grao-miudo.svg",
+      "url": "/assets/studio/case-grao-miudo.svg",
+      "alt_text": "Culinary photography of naturally leavened sourdough loaves and packaging for Grão Miúdo Padaria",
+      "width": 800,
+      "height": 800,
+      "file_size_bytes": 58000,
+      "mime_type": "image/svg+xml",
+      "tags": [
+        "products",
+        "bakery",
+        "food"
+      ],
+      "folder": "portfolio",
+      "is_private": false,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "asset-case-oiticica",
+      "storage_path": "portfolio-public/cases/case-oiticica.svg",
+      "url": "/assets/studio/case-oiticica.svg",
+      "alt_text": "Resort wear editorial and terracotta linen flatlay for Oiticica Moda Praia",
+      "width": 800,
+      "height": 600,
+      "file_size_bytes": 51000,
+      "mime_type": "image/svg+xml",
+      "tags": [
+        "fashion",
+        "editorial",
+        "lookbook"
+      ],
+      "folder": "portfolio",
+      "is_private": false,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "asset-case-juazeiro",
+      "storage_path": "portfolio-public/cases/case-juazeiro.svg",
+      "url": "/assets/studio/case-juazeiro.svg",
+      "alt_text": "Chiaroscuro fine art photography of sculptural ceramic vessel for Casa Juazeiro",
+      "width": 800,
+      "height": 600,
+      "file_size_bytes": 44000,
+      "mime_type": "image/svg+xml",
+      "tags": [
+        "portraits",
+        "ceramic",
+        "art"
+      ],
+      "folder": "portfolio",
+      "is_private": false,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "asset-case-pedeserra",
+      "storage_path": "portfolio-public/cases/case-pedeserra.svg",
+      "url": "/assets/studio/case-pedeserra.svg",
+      "alt_text": "Specialty coffee kraft packaging still life for Pé de Serra Café",
+      "width": 800,
+      "height": 600,
+      "file_size_bytes": 46000,
+      "mime_type": "image/svg+xml",
+      "tags": [
+        "lifestyle",
+        "coffee",
+        "products"
+      ],
+      "folder": "portfolio",
+      "is_private": false,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "categories": [
+    {
+      "id": "cat-commercial",
+      "name": "Commercial",
+      "slug": "commercial",
+      "sort_order": 1,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "cat-products",
+      "name": "Products",
+      "slug": "products",
+      "sort_order": 2,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "cat-fashion",
+      "name": "Fashion",
+      "slug": "fashion",
+      "sort_order": 3,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "cat-portraits",
+      "name": "Portraits",
+      "slug": "portraits",
+      "sort_order": 4,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "cat-weddings",
+      "name": "Weddings",
+      "slug": "weddings",
+      "sort_order": 5,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "cat-events",
+      "name": "Events",
+      "slug": "events",
+      "sort_order": 6,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "cat-lifestyle",
+      "name": "Lifestyle",
+      "slug": "lifestyle",
+      "sort_order": 7,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "portfolio": [
+    {
+      "id": "case-1",
+      "slug": "marete-cervejaria",
+      "title": "Mareté Cervejaria",
+      "category_id": "cat-commercial",
+      "category": "Commercial",
+      "client": "Mareté Cervejaria",
+      "year": 2025,
+      "project_date": "2025",
+      "cover_image": "/assets/studio/case-marete.svg",
+      "gallery_images": [
+        "/assets/studio/case-marete.svg",
+        "/assets/studio/case-grao-miudo.svg"
+      ],
+      "summary": "Commercial photography + can still life · 2025",
+      "description": "Studio commercial production for Mareté Cervejaria craft beer cans and coasters. Precision rim lighting sculpted to accentuate the matte navy finish and metallic gold screen-printing.",
+      "deliverables": [
+        "18 high-resolution still-life plates (16-bit TIFF)",
+        "Key visuals for launch campaign and retail POS displays",
+        "Custom color grading and specular reflection control"
+      ],
+      "camera_gear": "Sony A7R V · 90mm f/2.8 Macro G · Broncolor Siros 800S",
+      "status": "published",
+      "featured": true,
+      "order_index": 1,
+      "published": true,
+      "created_at": "2025-01-15T00:00:00.000Z"
+    },
+    {
+      "id": "case-2",
+      "slug": "grao-miudo-padaria",
+      "title": "Grão Miúdo Padaria",
+      "category_id": "cat-products",
+      "category": "Products",
+      "client": "Grão Miúdo Padaria",
+      "year": 2024,
+      "project_date": "2024",
+      "cover_image": "/assets/studio/case-grao-miudo.svg",
+      "gallery_images": [
+        "/assets/studio/case-grao-miudo.svg"
+      ],
+      "summary": "Culinary photography + packaging · 2024",
+      "description": "Photography direction for artisanal bakery Grão Miúdo. Warm side-lighting recreating first-light oven batches, highlighting the rustic crust of naturally leavened sourdough and kraft packaging.",
+      "deliverables": [
+        "30 product and culinary photographs",
+        "Documentary session of the head baker at work",
+        "Web-optimized assets for digital menu and press kit"
+      ],
+      "camera_gear": "Leica SL2-S · Summilux-SL 50mm f/1.4",
+      "status": "published",
+      "featured": true,
+      "order_index": 2,
+      "published": true,
+      "created_at": "2024-11-20T00:00:00.000Z"
+    },
+    {
+      "id": "case-3",
+      "slug": "oiticica-moda-praia",
+      "title": "Oiticica Moda Praia",
+      "category_id": "cat-fashion",
+      "category": "Fashion",
+      "client": "Oiticica Moda Praia",
+      "year": 2025,
+      "project_date": "2025",
+      "cover_image": "/assets/studio/case-oiticica.svg",
+      "gallery_images": [
+        "/assets/studio/case-oiticica.svg"
+      ],
+      "summary": "Fashion editorial + lookbook · 2025",
+      "description": "Fashion editorial and accessory still-life series for the summer collection relaunch of Oiticica Moda Praia. High-contrast interplay between terracotta linen, organic hangtags, and crisp tropical sunlight.",
+      "deliverables": [
+        "24 editorial lookbook photographs",
+        "12 e-commerce flatlay compositions",
+        "Signature editorial color grading"
+      ],
+      "metrics_badge": "+38% online sales on relaunch",
+      "camera_gear": "Fujifilm GFX 100 II · GF 80mm f/1.7",
+      "status": "published",
+      "featured": true,
+      "order_index": 3,
+      "published": true,
+      "created_at": "2025-02-10T00:00:00.000Z"
+    },
+    {
+      "id": "case-4",
+      "slug": "casa-juazeiro-ceramica",
+      "title": "Casa Juazeiro Cerâmica",
+      "category_id": "cat-portraits",
+      "category": "Portraits",
+      "client": "Casa Juazeiro",
+      "year": 2024,
+      "project_date": "2024",
+      "cover_image": "/assets/studio/case-juazeiro.svg",
+      "gallery_images": [
+        "/assets/studio/case-juazeiro.svg"
+      ],
+      "summary": "Artisan portraits + signature still life · 2024",
+      "description": "Intimate chiaroscuro photographic series documenting sculptural fired-clay vessels and the hands of master ceramists at Casa Juazeiro.",
+      "deliverables": [
+        "16 fine-art portraits and archival still-life plates",
+        "Exhibition and gallery print catalog"
+      ],
+      "camera_gear": "Hasselblad X2D 100C · XCD 55mm V",
+      "status": "published",
+      "featured": false,
+      "order_index": 4,
+      "published": true,
+      "created_at": "2024-09-05T00:00:00.000Z"
+    },
+    {
+      "id": "case-5",
+      "slug": "pe-de-serra-cafe",
+      "title": "Pé de Serra Café",
+      "category_id": "cat-lifestyle",
+      "category": "Lifestyle",
+      "client": "Pé de Serra Café",
+      "year": 2023,
+      "project_date": "2023",
+      "cover_image": "/assets/studio/case-pedeserra.svg",
+      "gallery_images": [
+        "/assets/studio/case-pedeserra.svg"
+      ],
+      "summary": "Product still life + lifestyle · 2023",
+      "description": "Packaging photography and pouring rituals for specialty coffee roaster Pé de Serra Café, crafted with warm earthy tones and tactile atmosphere.",
+      "deliverables": [
+        "15 product still-life images for online store",
+        "Lifestyle image library for social channels"
+      ],
+      "camera_gear": "Sony A7R V · 50mm f/1.2 GM",
+      "status": "published",
+      "featured": false,
+      "order_index": 5,
+      "published": true,
+      "created_at": "2023-11-12T00:00:00.000Z"
+    },
+    {
+      "id": "case-6",
+      "slug": "casamento-botanico-reserva",
+      "title": "Botanical Garden Wedding",
+      "category_id": "cat-weddings",
+      "category": "Weddings",
+      "client": "Clara & Mateus",
+      "year": 2025,
+      "project_date": "2025",
+      "cover_image": "/assets/studio/case-casamento.svg",
+      "gallery_images": [
+        "/assets/studio/case-casamento.svg"
+      ],
+      "summary": "Documentary wedding photography · 2025",
+      "description": "Signature wedding coverage with analog film sensibility and golden-hour light, prioritizing unscripted emotion, botanical architecture, and timeless portraits.",
+      "deliverables": [
+        "650 color-graded high-resolution photographs",
+        "30x30cm Natural Linen Fine Art Album",
+        "Private online gallery for guests"
+      ],
+      "camera_gear": "Dual Leica M11 + 35mm Summilux",
+      "status": "published",
+      "featured": false,
+      "order_index": 6,
+      "published": true,
+      "created_at": "2025-03-01T00:00:00.000Z"
+    }
+  ],
+  "projectImages": [
+    {
+      "id": "pimg-1",
+      "project_id": "case-1",
+      "asset_id": "asset-case-marete",
+      "image_url": "/assets/studio/case-marete.svg",
+      "caption": "Hero composition of Mareté craft beer cans on wet slate",
+      "alt_text": "Mareté Cervejaria Cans",
+      "sort_order": 1,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "pimg-2",
+      "project_id": "case-2",
+      "asset_id": "asset-case-grao-miudo",
+      "image_url": "/assets/studio/case-grao-miudo.svg",
+      "caption": "Naturally leavened sourdough batch and Grão Miúdo packaging",
+      "alt_text": "Grão Miúdo Padaria Sourdough Loaves",
+      "sort_order": 1,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "services": [
+    {
+      "id": "service-1",
+      "number_code": "01",
+      "title": "Portraits & Editorial Sessions",
+      "description": "Intentional pose direction, dramatic or natural lighting, and authentic skin-texture retouching.",
+      "deliverables_summary": "Executive portraits, artists, and personal brand positioning.",
+      "icon": "Camera",
+      "features": [
+        "On-set expression coaching",
+        "Studio or on-location lighting setup",
+        "Editorial retouching with natural skin texture"
+      ],
+      "tags": [
+        "PORTRAIT",
+        "STUDIO",
+        "DIRECTION"
+      ],
+      "turnaround_weeks": "2 weeks",
+      "starting_price": 2800,
+      "order_index": 1,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "service-2",
+      "number_code": "02",
+      "title": "Commercial Product Photography",
+      "description": "From label to box, surgical lighting engineered for e-commerce, print catalogs, and billboards.",
+      "deliverables_summary": "Still-life for beverages, cosmetics, gastronomy, and packaging.",
+      "icon": "Package",
+      "features": [
+        "Reflection control on glass and brushed metals",
+        "Pixel-accurate clipping paths",
+        "Pantone-true color fidelity"
+      ],
+      "tags": [
+        "LABEL",
+        "PACKAGING",
+        "STILL LIFE"
+      ],
+      "turnaround_weeks": "2 to 3 weeks",
+      "starting_price": 3500,
+      "order_index": 2,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "service-3",
+      "number_code": "03",
+      "title": "Fashion & Lookbooks",
+      "description": "Elevate your seasonal collection visuals while staying true to the identity your audience loves.",
+      "deliverables_summary": "Collection campaigns, editorial stories, and e-commerce lookbooks.",
+      "icon": "Sparkles",
+      "features": [
+        "Lighting & styling moodboard",
+        "Live tethered capture for instant on-set approval",
+        "Bespoke color grading"
+      ],
+      "tags": [
+        "LOOKBOOK",
+        "EDITORIAL",
+        "CAMPAIGN"
+      ],
+      "turnaround_weeks": "3 weeks",
+      "starting_price": 4800,
+      "order_index": 3,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "service-4",
+      "number_code": "04",
+      "title": "Signature Weddings",
+      "description": "Sensitive documentary storytelling with a cinematic aesthetic from preparation to the dance floor.",
+      "deliverables_summary": "Full wedding day coverage and pre-wedding editorial session.",
+      "icon": "Heart",
+      "features": [
+        "Spontaneous photojournalistic eye",
+        "Frame-by-frame curation and grading",
+        "Museum-grade cotton paper Fine Art Album"
+      ],
+      "tags": [
+        "DOCUMENTARY",
+        "FINE ART",
+        "ALBUM"
+      ],
+      "turnaround_weeks": "4 weeks",
+      "starting_price": 6500,
+      "order_index": 4,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "service-5",
+      "number_code": "05",
+      "title": "Events & Architecture",
+      "description": "Faithful capture of atmosphere, stage lighting, keynote speakers, and architectural spaces.",
+      "deliverables_summary": "Festivals, corporate launches, and interior design portfolios.",
+      "icon": "Building2",
+      "features": [
+        "24-hour express press delivery",
+        "Tilt-shift optics for architectural verticals",
+        "Discreet on-site presence"
+      ],
+      "tags": [
+        "CORPORATE",
+        "INTERIORS",
+        "PRESS"
+      ],
+      "turnaround_weeks": "1 to 2 weeks",
+      "starting_price": 3200,
+      "order_index": 5,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "service-6",
+      "number_code": "06",
+      "title": "Art Direction & Set Design",
+      "description": "Stills, short-form motion, and full campaigns speaking the exact same visual language.",
+      "deliverables_summary": "Set conception, prop styling, and brand lighting guidelines.",
+      "icon": "Compass",
+      "features": [
+        "Comprehensive brand photography playbook",
+        "Location scouting and casting curation",
+        "Print & pre-press supervision"
+      ],
+      "tags": [
+        "STILLS",
+        "REELS",
+        "CAMPAIGNS"
+      ],
+      "turnaround_weeks": "3 to 4 weeks",
+      "starting_price": 4200,
+      "order_index": 6,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "packages": [
+    {
+      "id": "pkg-1",
+      "name": "Essential Session",
+      "subtitle": "Focused shoot + lighting direction + 15 fully retouched high-resolution photographs",
+      "timeframe_label": "2 WEEKS",
+      "duration": "2 WEEKS",
+      "price": 2800,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 933.33 · ₦ 2,660 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "4-hour session in studio or on location",
+        "Pose coaching or product still-life styling",
+        "15 photographs with fine color and skin retouching",
+        "2 revision rounds included in post-production"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Essential",
+      "order_index": 1,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "category": "Commercial"
+    },
+    {
+      "id": "pkg-2",
+      "name": "Full Campaign",
+      "subtitle": "Everything in Essential + full day on set + 40 photos + visual guide + social crops",
+      "timeframe_label": "4 WEEKS",
+      "duration": "4 WEEKS",
+      "price": 6500,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 2,166.67 · ₦ 6,175 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Everything in the Essential Session package",
+        "Full production day (8h) with live tethered monitor",
+        "40 mastered photographs (Web sRGB + Print 16-bit TIFF)",
+        "Social launch kit: vertical crops, covers, and 6 short motion clips"
+      ],
+      "is_popular": true,
+      "highlight": true,
+      "cta_text": "Select Full Campaign",
+      "order_index": 2,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "category": "Commercial"
+    },
+    {
+      "id": "pkg-3",
+      "name": "Campaign + 360° Still Life",
+      "subtitle": "Everything in Full Campaign + complete packaging/product line ready for print and billboards",
+      "timeframe_label": "5 WEEKS",
+      "duration": "5 WEEKS",
+      "price": 11900,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 3,966.67 · ₦ 11,305 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Everything in the Full Campaign package",
+        "Complete product line shoot with precision alpha-channel cutouts",
+        "In-person physical color proofing at the print house",
+        "Layered master files (PSD/TIFF) and extended commercial licensing"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select 360° Production",
+      "order_index": 3,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "category": "Commercial"
+    },
+    {
+      "id": "pkg-prod-1",
+      "name": "E-Commerce Still Life",
+      "category": "Products",
+      "subtitle": "Clean studio lighting + specular control for up to 12 product SKUs",
+      "timeframe_label": "10 DAYS",
+      "duration": "10 DAYS",
+      "price": 1900,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 633.33 · ₦ 1,805 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Half-day studio still-life session in Recife",
+        "15 high-resolution product plates with pure or textured backdrops",
+        "Precision alpha-channel clipping paths included",
+        "Pantone-accurate label and packaging color calibration"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select E-Commerce Pack",
+      "order_index": 4,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-prod-2",
+      "name": "Styled Product Catalog",
+      "category": "Products",
+      "subtitle": "Art-directed prop styling + hero compositions + 30 retouched plates",
+      "timeframe_label": "3 WEEKS",
+      "duration": "3 WEEKS",
+      "price": 4200,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 1,400.00 · ₦ 3,990 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Full-day studio production with custom surface & prop styling",
+        "30 mastered photographs (hero angles + macro texture details)",
+        "Liquid, glass, and metallic reflection sculpting",
+        "Ready-to-publish crops for Shopify, Amazon, and print catalogs"
+      ],
+      "is_popular": true,
+      "highlight": true,
+      "cta_text": "Select Styled Catalog",
+      "order_index": 5,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-prod-3",
+      "name": "Full Packaging Line",
+      "category": "Products",
+      "subtitle": "Complete multi-SKU launch + billboard key visuals + 16-bit print masters",
+      "timeframe_label": "4 WEEKS",
+      "duration": "4 WEEKS",
+      "price": 7800,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 2,600.00 · ₦ 7,410 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "2 studio production days for complete product families",
+        "55 retouched plates + composite hero key visuals",
+        "CMYK pre-press color proofing for packaging & POS displays",
+        "Layered PSD/TIFF deliverables with full commercial buyout"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Packaging Line",
+      "order_index": 6,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-fash-1",
+      "name": "Studio Lookbook",
+      "category": "Fashion",
+      "subtitle": "Crisp studio lighting direction for up to 12 seasonal looks",
+      "timeframe_label": "2 WEEKS",
+      "duration": "2 WEEKS",
+      "price": 3200,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 1,066.67 · ₦ 3,040 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "4-hour tethered studio shoot for up to 12 complete looks",
+        "24 high-fashion retouched photographs preserving fabric texture",
+        "Lighting & pose direction moodboard",
+        "Web & social lookbook exports"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Studio Lookbook",
+      "order_index": 7,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-fash-2",
+      "name": "Editorial Collection",
+      "category": "Fashion",
+      "subtitle": "Full-day location or studio campaign + 24 looks + flatlays",
+      "timeframe_label": "3 WEEKS",
+      "duration": "3 WEEKS",
+      "price": 5900,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 1,966.67 · ₦ 5,605 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "8-hour production on location or in studio (up to 24 looks)",
+        "45 signature color-graded campaign & lookbook plates",
+        "12 accessory & garment detail flatlay compositions",
+        "Live tethered iPad review for creative director & stylist"
+      ],
+      "is_popular": true,
+      "highlight": true,
+      "cta_text": "Select Editorial Campaign",
+      "order_index": 8,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-fash-3",
+      "name": "Flagship Runway & Motion",
+      "category": "Fashion",
+      "subtitle": "2-day campaign production + 70 stills + vertical reels + print lookbook",
+      "timeframe_label": "4 WEEKS",
+      "duration": "4 WEEKS",
+      "price": 9800,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 3,266.67 · ₦ 9,310 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "2 full production days (studio + exterior architectural location)",
+        "70 master retouched photographs ready for billboards & press",
+        "8 vertical 4K motion clips for collection launch reels",
+        "Print-ready lookbook layout proofs & national licensing"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Flagship Campaign",
+      "order_index": 9,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-port-1",
+      "name": "Executive Portrait",
+      "category": "Portraits",
+      "subtitle": " Architectural or studio portrait session for founders & executives",
+      "timeframe_label": "1 WEEK",
+      "duration": "1 WEEK",
+      "price": 1400,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 466.67 · ₦ 1,330 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "2-hour session with guided expression & posture coaching",
+        "10 fine-retouched portraits with natural skin fidelity",
+        "2 wardrobe changes + dramatic & natural light setups",
+        "LinkedIn, press kit, and keynote speaker high-res formats"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Executive Session",
+      "order_index": 10,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-port-2",
+      "name": "Personal Brand Direction",
+      "category": "Portraits",
+      "subtitle": "Half-day editorial portrait story for artists, architects & leaders",
+      "timeframe_label": "2 WEEKS",
+      "duration": "2 WEEKS",
+      "price": 2600,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 866.67 · ₦ 2,470 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "4-hour session across studio and workspace/atelier locations",
+        "22 editorial portraits + behind-the-craft documentary frames",
+        "Custom lighting moodboard aligned with your visual identity",
+        "Full press, magazine, and digital media usage rights"
+      ],
+      "is_popular": true,
+      "highlight": true,
+      "cta_text": "Select Brand Direction",
+      "order_index": 11,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-port-3",
+      "name": "Editorial Team & Firm",
+      "category": "Portraits",
+      "subtitle": "Cohesive portrait system for leadership teams, studios & boards",
+      "timeframe_label": "3 WEEKS",
+      "duration": "3 WEEKS",
+      "price": 4500,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 1,500.00 · ₦ 4,275 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Full-day mobile studio setup at your headquarters or Recife studio",
+        "Individual portraits for up to 12 partners + group editorial plates",
+        "Repeatable lighting specification guide for future hires",
+        "40 retouched master files for corporate website & annual reports"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Team Production",
+      "order_index": 12,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-wed-1",
+      "name": "Intimate & Civil Ceremony",
+      "category": "Weddings",
+      "subtitle": "Poetic documentary coverage for civil weddings and intimate dinners",
+      "timeframe_label": "3 WEEKS",
+      "duration": "3 WEEKS",
+      "price": 4800,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 1,600.00 · ₦ 4,560 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Up to 5 hours of continuous authorial coverage",
+        "300 color-graded high-resolution photographs",
+        "Couple portrait session at golden hour",
+        "Private password-protected online gallery for family & guests"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Intimate Wedding",
+      "order_index": 13,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-wed-2",
+      "name": "Signature Wedding Story",
+      "category": "Weddings",
+      "subtitle": "Full wedding day coverage + pre-wedding editorial + Fine Art Linen Album",
+      "timeframe_label": "4 WEEKS",
+      "duration": "4 WEEKS",
+      "price": 7900,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 2,633.33 · ₦ 7,505 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Full wedding day coverage (up to 10 hours) with two photographers",
+        "650 frame-by-frame color-graded high-resolution photographs",
+        "Pre-wedding editorial session on location",
+        "30x30cm Museum-Grade Natural Linen Fine Art Album (40 pages)"
+      ],
+      "is_popular": true,
+      "highlight": true,
+      "cta_text": "Select Signature Wedding",
+      "order_index": 14,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-wed-3",
+      "name": "Destination Wedding Weekend",
+      "category": "Weddings",
+      "subtitle": "3-day celebration coverage anywhere in Brazil + heirloom box & parent albums",
+      "timeframe_label": "5 WEEKS",
+      "duration": "5 WEEKS",
+      "price": 12500,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 4,166.67 · ₦ 11,875 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Welcome dinner + full wedding day + post-wedding brunch coverage",
+        "900+ curated photographs + 48-hour next-day preview selects",
+        "Handcrafted Fine Art Album in archival cotton paper + 2 parent replicas",
+        "Dedicated travel coordination across Brazil & abroad"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Destination Weekend",
+      "order_index": 15,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-evt-1",
+      "name": "Corporate Launch & Keynote",
+      "category": "Events",
+      "subtitle": "Half-day coverage for brand activations, panels, and executive dinners",
+      "timeframe_label": "5 DAYS",
+      "duration": "5 DAYS",
+      "price": 2200,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 733.33 · ₦ 2,090 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "4 hours of discreet on-site documentary and architectural capture",
+        "120 color-graded photographs ready for press & LinkedIn",
+        "15 express press selects delivered within 12 hours",
+        "Commercial corporate usage license included"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Launch Coverage",
+      "order_index": 16,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-evt-2",
+      "name": "Full-Day Summit & Press",
+      "category": "Events",
+      "subtitle": "Complete conference, festival, or architectural inauguration coverage",
+      "timeframe_label": "1 WEEK",
+      "duration": "1 WEEK",
+      "price": 3900,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 1,300.00 · ₦ 3,705 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "Up to 8 hours of stage, atmosphere, VIP portrait & space coverage",
+        "250 high-resolution edited photographs",
+        "Real-time media desk delivery for live social & PR teams",
+        "Tilt-shift architectural plates of the venue & scenography"
+      ],
+      "is_popular": true,
+      "highlight": true,
+      "cta_text": "Select Full-Day Summit",
+      "order_index": 17,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-evt-3",
+      "name": "Multi-Day Festival & Expo",
+      "category": "Events",
+      "subtitle": "2-day production with dual photographers & instant press room workflow",
+      "timeframe_label": "2 WEEKS",
+      "duration": "2 WEEKS",
+      "price": 6800,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 2,266.67 · ₦ 6,460 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "2 full days of coverage with lead photographer + second unit",
+        "500+ mastered photographs organized by sponsor & stage",
+        "Daily 30-image press kit delivered every evening",
+        "Full sponsor & commercial advertising buyout"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Multi-Day Production",
+      "order_index": 18,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-life-1",
+      "name": "Artisan & Gastronomy Story",
+      "category": "Lifestyle",
+      "subtitle": "Natural-light documentary session for cafes, chefs, and ateliers",
+      "timeframe_label": "2 WEEKS",
+      "duration": "2 WEEKS",
+      "price": 2100,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 700.00 · ₦ 1,995 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "4-hour on-location session capturing process, hands, and atmosphere",
+        "20 warm editorial photographs for menus, website & Instagram",
+        "Ingredient, plating, and pouring ritual direction",
+        "Web & print high-resolution deliverables"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Gastronomy Story",
+      "order_index": 19,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-life-2",
+      "name": "Brand Lifestyle Library",
+      "category": "Lifestyle",
+      "subtitle": "Full-day visual asset bank for hospitality, wellness & lifestyle brands",
+      "timeframe_label": "3 WEEKS",
+      "duration": "3 WEEKS",
+      "price": 3800,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 1,266.67 · ₦ 3,610 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "8-hour on-location production with talent & lifestyle styling",
+        "40 curated high-resolution photographs for quarterly campaigns",
+        "Architectural interior + human interaction storytelling",
+        "Organized asset library by seasonal theme and aspect ratio"
+      ],
+      "is_popular": true,
+      "highlight": true,
+      "cta_text": "Select Lifestyle Library",
+      "order_index": 20,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    },
+    {
+      "id": "pkg-life-3",
+      "name": "Hospitality & Resort Production",
+      "category": "Lifestyle",
+      "subtitle": "2-day architectural, culinary & guest experience campaign for hotels",
+      "timeframe_label": "4 WEEKS",
+      "duration": "4 WEEKS",
+      "price": 6200,
+      "currency": "₦",
+      "installments_label": "or 3x of ₦ 2,066.67 · ₦ 5,890 via instant transfer",
+      "cash_discount_label": "or 5% upfront discount",
+      "features": [
+        "2 full days capturing sunrise/dusk architecture, suites & gastronomy",
+        "65 master plates for booking platforms, press & print brochures",
+        "Drone/elevated perspective & tilt-shift interior compositions",
+        "Worldwide hospitality & travel press licensing"
+      ],
+      "is_popular": false,
+      "highlight": false,
+      "cta_text": "Select Resort Production",
+      "order_index": 21,
+      "published": true,
+      "created_at": "2026-11-28T11:25:24.380Z"
+    }
+  ],
+  "faqs": [
+    {
+      "id": "faq-1",
+      "question": "What is the typical turnaround time?",
+      "answer": "Between 2 and 5 weeks depending on the selected package and the total number of frames chosen for fine retouching.",
+      "order_index": 1,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "faq-2",
+      "question": "Do you travel outside Recife for shoots?",
+      "answer": "Yes! I photograph weddings, commercial campaigns, and editorials across all of Brazil, and we also receive shipped products directly at our Recife studio with live remote tethering.",
+      "order_index": 2,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "faq-3",
+      "question": "How many proof images do I get to choose from?",
+      "answer": "Within 48 hours after our shoot, you receive a private online proofing gallery with all curated selects so you can comfortably pick your favorites before final retouching begins.",
+      "order_index": 3,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "faq-4",
+      "question": "Do I receive high-resolution files ready for print?",
+      "answer": "Absolutely. Every contracted photograph is delivered in both Web-optimized sRGB and full-resolution Print/Fine Art master formats (300dpi TIFF/JPEG).",
+      "order_index": 4,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "faq-5",
+      "question": "How do booking deposits and payments work?",
+      "answer": "You can split payments into up to 3 interest-free installments by card, enjoy a 5% discount via instant bank transfer, or pay 50% upon date reservation + 50% upon final file delivery—always with a formal contract and invoice.",
+      "order_index": 5,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "testimonials": [
+    {
+      "id": "test-1",
+      "quote": "The can photographs became the number-one reason shoppers stopped at our retail displays. The lighting brought out every metallic detail of our label.",
+      "client_name": "Marina Leão",
+      "client_role": "Partner at Mareté Cervejaria",
+      "client_company": "Mareté Cervejaria",
+      "rating": 5,
+      "category_tag": "COMMERCIAL + STILL LIFE",
+      "avatar_initials": "ML",
+      "consent_status": true,
+      "order_index": 1,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "test-2",
+      "quote": "He understood the rhythm of our natural fermentation before setting up a single light in the bakery. You can practically smell and hear the crust in the photos.",
+      "client_name": "Tiago Rabelo",
+      "client_role": "Founder at Grão Miúdo Padaria",
+      "client_company": "Grão Miúdo Padaria",
+      "rating": 5,
+      "category_tag": "PRODUCT + EDITORIAL",
+      "avatar_initials": "TR",
+      "consent_status": true,
+      "order_index": 2,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "test-3",
+      "quote": "Online sales jumped 38% in the first month of our collection relaunch thanks to the new editorial campaign and lookbook.",
+      "client_name": "Priscila Gondim",
+      "client_role": "Creative Director at Oiticica Moda Praia",
+      "client_company": "Oiticica Moda Praia",
+      "rating": 5,
+      "category_tag": "FASHION & LOOKBOOK",
+      "avatar_initials": "PG",
+      "consent_status": true,
+      "order_index": 3,
+      "visibility": true,
+      "published": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "processSteps": [
+    {
+      "id": "step-1",
+      "step_number": "01",
+      "timeframe": "WEEK 1",
+      "title": "Discovery & Briefing",
+      "description": "1-hour creative consultation + visual moodboard and lighting references",
+      "order_index": 1,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "step-2",
+      "step_number": "02",
+      "timeframe": "WEEKS 1–2",
+      "title": "Art Direction & Set",
+      "description": "Location planning, styling, prop curation, and precision lighting diagrams",
+      "order_index": 2,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "step-3",
+      "step_number": "03",
+      "timeframe": "WEEKS 2–3",
+      "title": "Production & Capture",
+      "description": "Live tethered shoot day + private online proofing gallery selection",
+      "order_index": 3,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "step-4",
+      "step_number": "04",
+      "timeframe": "WEEKS 3–4",
+      "title": "Master Delivery",
+      "description": "Fine editorial color grading, retouching, and print + web master files",
+      "order_index": 4,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "statistics": [
+    {
+      "id": "stat-1",
+      "prefix": "+",
+      "value": "140",
+      "suffix": "",
+      "highlight_suffix": false,
+      "label": "shoots and commercial campaigns delivered",
+      "order_index": 1,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "stat-2",
+      "prefix": "",
+      "value": "100",
+      "suffix": "%",
+      "highlight_suffix": true,
+      "label": "of projects delivered on schedule in 2025",
+      "order_index": 2,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "stat-3",
+      "prefix": "",
+      "value": "32",
+      "suffix": "",
+      "highlight_suffix": false,
+      "label": "product and packaging lines photographed",
+      "order_index": 3,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "stat-4",
+      "prefix": "",
+      "value": "4",
+      "suffix": "",
+      "highlight_suffix": false,
+      "label": "national photography awards",
+      "order_index": 4,
+      "visibility": true,
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "enquiries": [],
+  "bookings": [
+    {
+      "id": "booking-seed-1",
+      "client_reference": "Marina Leão · Mareté Cervejaria",
+      "client_email": "marina@marete.com.br",
+      "service_id": "service-2",
+      "service_name": "Commercial Product Photography",
+      "package_name": "Full Campaign",
+      "requested_date": "2026-12-10",
+      "status": "confirmed",
+      "notes": "Still-life studio session for 6 new summer release labels (Recife studio).",
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "subscribers": [
+    {
+      "id": "sub-seed-1",
+      "full_name": "Helena Vasconcelos",
+      "email": "helena@atelierbotanico.com",
+      "phone": "+55 81 99812-4400",
+      "photography_interest": "Commercial",
+      "package_interest": "Full Campaign",
+      "preferred_session_date": "2026-12-18",
+      "consent_granted": true,
+      "consent_timestamp": "2026-11-02T05:12:04.780Z",
+      "consent_notice_version": "v2026.1-en",
+      "unsubscribed": false,
+      "source": "first_visit_modal",
+      "welcome_email_status": "sent",
+      "welcome_email_sent_at": "2026-11-02T05:12:04.780Z",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "emailLogs": [
+    {
+      "id": "elog-seed-1",
+      "subscriber_id": "sub-seed-1",
+      "recipient_email": "helena@atelierbotanico.com",
+      "recipient_name": "Helena Vasconcelos",
+      "subject": "Welcome to Davi Arraes Studio · Your Photography Guide & Package Details",
+      "body_preview": "Hi Helena Vasconcelos, thank you for connecting with Davi Arraes Photography Studio! We noted your interest in Commercial (Full Campaign)...",
+      "template_name": "welcome_subscriber_v1",
+      "status": "sent",
+      "provider": "studio-transactional-mailer",
+      "retry_count": 0,
+      "sent_at": "2026-11-02T05:12:04.780Z",
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "crmLeads": [
+    {
+      "id": "lead-seed-1",
+      "full_name": "Helena Vasconcelos",
+      "email": "helena@atelierbotanico.com",
+      "phone": "+55 81 99812-4400",
+      "photography_interest": "Commercial",
+      "package_interest": "Full Campaign",
+      "preferred_date": "2026-12-18",
+      "budget_range": "R$ 6,500",
+      "status": "Interested",
+      "source": "email_capture",
+      "notes": "Captured via first-visit welcome modal. Interested in Q4 botanical skincare campaign.",
+      "consent_granted": true,
+      "subscriber_id": "sub-seed-1",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    },
+    {
+      "id": "lead-seed-2",
+      "full_name": "Marina Leão",
+      "email": "marina@marete.com.br",
+      "phone": "+55 81 99102-3310",
+      "photography_interest": "Product",
+      "package_interest": "Full Campaign",
+      "preferred_date": "2026-12-10",
+      "budget_range": "R$ 6,500",
+      "status": "Booked",
+      "source": "booking",
+      "notes": "Confirmed studio booking for 6 summer craft beer labels.",
+      "consent_granted": true,
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "chatConversations": [
+    {
+      "id": "chat-seed-1",
+      "visitor_name": "Lucas Andrade",
+      "visitor_email": "lucas@vervewear.com",
+      "visitor_phone": "+55 11 98821-9012",
+      "visitor_token_hash": "seed-token-hash-lucas",
+      "photography_interest": "Fashion",
+      "package_interest": "Full Campaign",
+      "status": "open",
+      "whatsapp_notified": true,
+      "whatsapp_last_sync_at": "2026-11-02T05:12:04.780Z",
+      "unread_owner_count": 0,
+      "last_message_preview": "Hi Lucas! We have December 14–16 open for studio or location lookbooks.",
+      "last_message_at": "2026-11-02T05:12:04.780Z",
+      "created_at": "2026-11-02T05:12:04.780Z",
+      "updated_at": "2026-11-02T05:12:04.780Z",
+      "messages": [
+        {
+          "id": "cmsg-seed-1",
+          "conversation_id": "chat-seed-1",
+          "sender": "visitor",
+          "sender_name": "Lucas Andrade",
+          "content": "Hi Davi! Do you have availability in mid-December for a 24-look resort wear campaign?",
+          "whatsapp_delivery_status": "delivered",
+          "created_at": "2026-11-02T04:12:04.780Z"
+        },
+        {
+          "id": "cmsg-seed-2",
+          "conversation_id": "chat-seed-1",
+          "sender": "owner",
+          "sender_name": "Davi Arraes (WhatsApp)",
+          "content": "Hi Lucas! We have December 14–16 open for studio or location lookbooks.",
+          "whatsapp_delivery_status": "replied_via_whatsapp",
+          "created_at": "2026-11-02T04:42:04.780Z"
+        }
+      ]
+    }
+  ],
+  "auditLogs": [
+    {
+      "id": "audit-1793635528304-c70034",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "bc72d75b",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T16:05:28.304Z"
+    },
+    {
+      "id": "audit-1793634519131-c240ba",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "70653ab0",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T15:48:39.131Z"
+    },
+    {
+      "id": "audit-1793633936282-706174",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "30b2f9c5",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T15:38:56.282Z"
+    },
+    {
+      "id": "audit-1793600077232-856c28",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "e1690551",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T06:14:37.232Z"
+    },
+    {
+      "id": "audit-1793599840934-b1eca8",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "e649f595",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T06:10:40.934Z"
+    },
+    {
+      "id": "audit-1793599570386-3c8070",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "d588f77f",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T06:06:10.386Z"
+    },
+    {
+      "id": "audit-1793598547833-ccec4b",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "ff683f51",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T05:49:07.833Z"
+    },
+    {
+      "id": "audit-1793598162142-273413",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "baee05f3",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T05:42:42.142Z"
+    },
+    {
+      "id": "audit-1793598157684-ff1145",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "dd474b40",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T05:42:37.684Z"
+    },
+    {
+      "id": "audit-1793597099503-09c481",
+      "actor": "oi@daviarraes.com.br",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "607019bd",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-02T05:24:59.503Z"
+    },
+    {
+      "id": "audit-seed-1",
+      "actor": "system@daviarraes.com.br",
+      "action": "INITIALIZE_SCHEMA",
+      "table_name": "all_tables",
+      "record_id": "seed-2026",
+      "details": {
+        "tables": 22,
+        "rls": "enabled",
+        "locale": "en"
+      },
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "revisions": [
+    {
+      "id": "rev-seed-1",
+      "entity": "site_settings",
+      "record_id": "davi-arraes-settings-2026",
+      "snapshot": {
+        "brand_name": "davi.arraes",
+        "hero_headline_prefix": "Hi, I'm Davi. I photograph",
+        "hero_headline_highlight": "stories"
+      },
+      "editor": "superadmin@daviarraes.com.br",
+      "summary": "Initial English production release of the photography portfolio & CMS",
+      "created_at": "2026-11-02T05:12:04.780Z"
+    }
+  ],
+  "lastRevalidatedAt": "2026-11-02T16:05:28.304Z"
+}

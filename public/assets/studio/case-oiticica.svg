@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="coralBag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E68A6E" />
+      <stop offset="100%" stop-color="#B85D42" />
+    </linearGradient>
+    <linearGradient id="linenShort" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D97254" />
+      <stop offset="100%" stop-color="#A84A30" />
+    </linearGradient>
+  </defs>
+
+  <!-- Dark Slate Surface -->
+  <rect width="800" height="600" fill="#171B1E" />
+
+  <!-- Coral Luxury Shopping Bag (Left, Angled) -->
+  <g transform="translate(60, 40) rotate(-8)">
+    <rect x="0" y="30" width="320" height="390" rx="8" fill="url(#coralBag)" />
+    <path d="M95,30 C95,-35 225,-35 225,30" fill="none" stroke="#F4EDE4" stroke-width="10" stroke-linecap="round" />
+  </g>
+
+  <!-- Sand Linen Tag & Hangtag (Center) -->
+  <g transform="translate(380, 220) rotate(12)">
+    <rect x="0" y="0" width="95" height="175" rx="8" fill="#E5D5C3" />
+    <circle cx="47" cy="24" r="6" fill="#171B1E" />
+    <path d="M47,24 Q60,-40 120,-20" fill="none" stroke="#D6C2AC" stroke-width="3" />
+  </g>
+
+  <!-- Terracotta Linen Resortwear Folded (Right) -->
+  <g transform="translate(490, 95) rotate(14)">
+    <rect x="0" y="0" width="260" height="310" rx="16" fill="url(#linenShort)" />
+    <line x1="20" y1="45" x2="240" y2="45" stroke="#8C3820" stroke-width="4" />
+    <path d="M115,45 Q100,120 90,145" fill="none" stroke="#F4EDE4" stroke-width="6" stroke-linecap="round" />
+    <path d="M145,45 Q160,120 170,145" fill="none" stroke="#F4EDE4" stroke-width="6" stroke-linecap="round" />
+  </g>
+</svg>

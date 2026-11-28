@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <radialGradient id="sunsetGlow" cx="50%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#D4A359" />
+      <stop offset="45%" stop-color="#4A3822" />
+      <stop offset="100%" stop-color="#0D0F0C" />
+    </radialGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#sunsetGlow)" />
+  <!-- Botanical Arch Frame -->
+  <path d="M160,600 L160,260 A240,240 0 0,1 640,260 L640,600" fill="none" stroke="#C5FF3D" stroke-opacity="0.25" stroke-width="3" />
+  <!-- Couple Silhouette in Golden Hour -->
+  <g transform="translate(310, 210)">
+    <circle cx="62" cy="54" r="32" fill="#171915" />
+    <path d="M22,95 C22,95 102,95 108,390 L14,390 Z" fill="#171915" />
+    <circle cx="126" cy="68" r="29" fill="#232620" />
+    <path d="M84,110 C95,110 165,120 185,390 L68,390 Z" fill="#EAECE6" opacity="0.9" />
+  </g>
+</svg>

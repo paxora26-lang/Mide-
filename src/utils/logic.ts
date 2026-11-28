@@ -1,0 +1,528 @@
+/**
+ * Pure utility functions for davi.arraes Studio Portfolio & CMS
+ */
+
+export function slugify(text: string): string {
+  return text
+    .toString()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\w-]+/g, '')
+    .replace(/--+/g, '-');
+}
+
+export function normalizeNairaSymbol(symbol?: string | null): string {
+  const clean = (symbol || '').trim();
+  if (!clean || clean === 'R$' || clean === '$' || clean === 'USD' || clean === 'BRL') {
+    return '₦';
+  }
+  return clean;
+}
+
+export function normalizeNairaText(text?: string | null): string {
+  if (!text) return '';
+  return text.replace(/R\$\s?/g, '₦ ').replace(/\$\s?(?=\d)/g, '₦ ');
+}
+
+export function formatCurrency(amount: number, symbol: string = '₦'): string {
+  if (isNaN(amount)) return `${symbol} 0`;
+  const formatted = new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(amount);
+  return `${symbol} ${formatted}`;
+}
+
+export function validateEmail(email: string): boolean {
+  const re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return re.test(String(email).toLowerCase());
+}
+
+export interface EnquiryInput {
+  client_name?: string;
+  client_email?: string;
+  message?: string;
+  project_type?: string;
+  budget_range?: string;
+}
+
+export function validateEnquiry(input: EnquiryInput): { valid: boolean; errors: Record<string, string> } {
+  const errors: Record<string, string> = {};
+
+  if (!input.client_name || input.client_name.trim().length < 2) {
+    errors.client_name = 'Name must be at least 2 characters.';
+  }
+
+  if (!input.client_email || !validateEmail(input.client_email)) {
+    errors.client_email = 'Please provide a valid email address.';
+  }
+
+  if (!input.message || input.message.trim().length < 10) {
+    errors.message = 'Please share more details about your project (at least 10 characters).';
+  }
+
+  return {
+    valid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+export function isTokenValid(tokenRecord?: { expires_at: number; used: boolean } | null): boolean {
+  if (!tokenRecord) return false;
+  if (tokenRecord.used) return false;
+  return Date.now() < tokenRecord.expires_at;
+}
+
+/**
+ * Strips all non-digit characters from a phone number for official wa.me links.
+ * If a 10-11 digit Brazilian number is provided without country code, prefixes 55.
+ */
+export function sanitizeWhatsAppNumber(rawPhone?: string | null): string {
+  const digits = String(rawPhone || '').replace(/\D+/g, '');
+  if (!digits) return '5581900002418';
+  if (digits.length === 10 || digits.length === 11) {
+    return `55${digits}`;
+  }
+  return digits;
+}
+
+/**
+ * Builds the official https://wa.me/<number>?text=<encodedMessage> Click-to-Chat URL.
+ * Includes the selected photography package name when present.
+ */
+export function buildWhatsAppClickToChatUrl(options: {
+  phone?: string | null;
+  defaultMessage?: string | null;
+  selectedPackage?: string | null;
+}): string {
+  const cleanPhone = sanitizeWhatsAppNumber(options.phone);
+  const baseDefault =
+    options.defaultMessage && options.defaultMessage.trim().length > 0
+      ? options.defaultMessage.trim()
+      : "Hello! I'm interested in your photography services.";
+
+  const pkg = options.selectedPackage ? options.selectedPackage.trim() : '';
+  const hasValidPackage =
+    pkg.length > 0 &&
+    pkg.toLowerCase() !== 'undecided' &&
+    pkg.toLowerCase() !== 'general';
+
+  let finalMessage = baseDefault;
+
+  if (hasValidPackage) {
+    if (baseDefault.includes('[Selected Package]')) {
+      finalMessage = baseDefault.replace(/\[Selected Package\]/g, pkg);
+    } else if (baseDefault.includes('{{package}}')) {
+      finalMessage = baseDefault.replace(/\{\{package\}\}/g, pkg);
+    } else {
+      const normalizedBase = baseDefault.endsWith('.') || baseDefault.endsWith('!') || baseDefault.endsWith('?')
+        ? baseDefault
+        : `${baseDefault}.`;
+      finalMessage = `${normalizedBase} I'd like to know more about the ${pkg} package.`;
+    }
+  } else {
+    // Strip any unreplaced placeholder tokens if no package is selected yet
+    finalMessage = baseDefault
+      .replace(/\s*I'd like to know more about the \[Selected Package\] package\.?/gi, '')
+      .replace(/\[Selected Package\]/g, 'photography')
+      .replace(/\{\{package\}\}/g, 'photography')
+      .trim();
+  }
+
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(finalMessage)}`;
+}
+
+export interface BookingWhatsAppPayload {
+  phone?: string | null;
+  brandName?: string | null;
+  clientName: string;
+  clientEmail: string;
+  selectionType: 'category' | 'package' | 'project';
+  selectedLabel: string;
+  categoryName?: string | null;
+  packageName?: string | null;
+  packagePriceFormatted?: string | null;
+  preferredDate?: string | null;
+  message: string;
+}
+
+/**
+ * Formats an exact, structured WhatsApp quote message tailored to the
+ * visitor's selected work category / package and submitted booking details.
+ */
+export function buildBookingWhatsAppMessage(payload: BookingWhatsAppPayload): string {
+  const studio = (payload.brandName || 'davi.arraes').trim();
+  const lines: string[] = [
+    `Hello ${studio}! I'd like to request a production quote.`,
+    '',
+    `• Name: ${payload.clientName.trim()}`,
+    `• Email: ${payload.clientEmail.trim()}`,
+  ];
+
+  if (payload.selectionType === 'package') {
+    const cat = (payload.categoryName || '').trim();
+    if (cat) {
+      lines.push(`• Category of Work: ${cat}`);
+    }
+    const pkgLabel = (payload.packageName || payload.selectedLabel).trim();
+    const pricePart = payload.packagePriceFormatted?.trim()
+      ? ` (${payload.packagePriceFormatted.trim()})`
+      : '';
+    lines.push(`• Selected Package: ${pkgLabel}${pricePart}`);
+  } else if (payload.selectionType === 'category') {
+    lines.push(`• Category of Work: ${(payload.categoryName || payload.selectedLabel).trim()}`);
+  } else {
+    lines.push(`• Project / Service: ${payload.selectedLabel.trim()}`);
+  }
+
+  if (payload.preferredDate && payload.preferredDate.trim().length > 0) {
+    lines.push(`• Target Date: ${payload.preferredDate.trim()}`);
+  }
+
+  lines.push(`• Project Scope & Timeline: ${payload.message.trim()}`);
+
+  return lines.join('\n');
+}
+
+/**
+ * Builds the official https://wa.me/<phone>?text=<encoded> forwarding URL
+ * carrying the exact quote form selections and user-entered details.
+ */
+export function buildBookingWhatsAppUrl(payload: BookingWhatsAppPayload): string {
+  const cleanPhone = sanitizeWhatsAppNumber(payload.phone);
+  const formattedMessage = buildBookingWhatsAppMessage(payload);
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(formattedMessage)}`;
+}
+
+export interface CategoryPackageLike {
+  id: string;
+  name: string;
+  category?: string;
+  price: number;
+  order_index?: number;
+  published?: boolean;
+}
+
+export interface CategoryRecordLike {
+  name: string;
+  visibility?: boolean;
+  sort_order?: number;
+}
+
+/**
+ * Returns the ordered list of distinct photography categories that have pricing packages
+ * or are enabled in the CMS category list.
+ */
+export function getPackageCategories(
+  packages: CategoryPackageLike[],
+  categories?: CategoryRecordLike[]
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  const addCategory = (raw?: string) => {
+    const clean = (raw || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(clean);
+    }
+  };
+
+  if (categories && categories.length > 0) {
+    const sortedCats = [...categories]
+      .filter((c) => c.visibility !== false)
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    for (const c of sortedCats) {
+      addCategory(c.name);
+    }
+  }
+
+  for (const pkg of packages) {
+    addCategory(pkg.category || 'Commercial');
+  }
+
+  if (result.length === 0) {
+    result.push('Commercial');
+  }
+
+  return result;
+}
+
+/**
+ * Filters pricing packages for a selected photography category (case-insensitive).
+ * Falls back to 'Commercial' when a package has no explicit category field.
+ */
+export function filterPackagesByCategory<T extends CategoryPackageLike>(
+  packages: T[],
+  selectedCategory: string
+): T[] {
+  const target = (selectedCategory || 'Commercial').trim().toLowerCase();
+  if (!target || target === 'all') {
+    return [...packages].sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
+  }
+  const matching = packages.filter(
+    (pkg) => ((pkg.category || 'Commercial').trim().toLowerCase() === target)
+  );
+  return matching.sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+/**
+ * Pure pagination helper that safely clamps page bounds and returns the slice
+ * for viewport-fitted CMS lists and grids.
+ */
+export function paginateItems<T>(
+  items: T[],
+  requestedPage: number,
+  perPage: number
+): PaginatedResult<T> {
+  const safePerPage = Math.max(1, Math.floor(perPage));
+  const totalItems = items.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / safePerPage));
+  const page = Math.min(Math.max(1, Math.floor(requestedPage || 1)), totalPages);
+  const startIndex = (page - 1) * safePerPage;
+  const endIndex = Math.min(startIndex + safePerPage, totalItems);
+  return {
+    items: items.slice(startIndex, endIndex),
+    page,
+    totalPages,
+    totalItems,
+    startIndex,
+    endIndex,
+  };
+}
+
+/**
+ * Synchronizes paired SiteSettings alias fields whenever any member of an alias
+ * group is updated so CMS editors and public components never drift out of sync.
+ */
+export function normalizeSettingsPatch<T extends Record<string, any>>(
+  current: T,
+  patch: Partial<T>
+): T {
+  const next: Record<string, any> = { ...current, ...patch };
+
+  const syncPair = (a: string, b: string) => {
+    const aProvided = Object.prototype.hasOwnProperty.call(patch, a) && patch[a] !== undefined;
+    const bProvided = Object.prototype.hasOwnProperty.call(patch, b) && patch[b] !== undefined;
+    const aChanged = aProvided && patch[a] !== current[a];
+    const bChanged = bProvided && patch[b] !== current[b];
+
+    if (aChanged && !bChanged) {
+      next[b] = patch[a];
+    } else if (bChanged && !aChanged) {
+      next[a] = patch[b];
+    } else if (aProvided && !bProvided && next[b] === undefined) {
+      next[b] = patch[a];
+    } else if (bProvided && !aProvided && next[a] === undefined) {
+      next[a] = patch[b];
+    }
+  };
+
+  // Sync WhatsApp / phone channels together whenever any one of them changes
+  const waKeys = ['whatsapp_number', 'contact_whatsapp', 'chat_owner_whatsapp'] as const;
+  const changedWaKey = waKeys.find(
+    (k) =>
+      Object.prototype.hasOwnProperty.call(patch, k) &&
+      patch[k] !== undefined &&
+      String(patch[k]).trim() !== '' &&
+      patch[k] !== current[k]
+  );
+  if (changedWaKey) {
+    const updatedWa = String(patch[changedWaKey]).trim();
+    const sanitized = sanitizeWhatsAppNumber(updatedWa);
+    // Keep display string for contact_whatsapp/contact_phone if human formatted, and digits for whatsapp_number/chat_owner_whatsapp
+    if (changedWaKey === 'contact_whatsapp') {
+      next.contact_whatsapp = updatedWa;
+      next.contact_phone = updatedWa;
+      next.whatsapp_number = sanitized;
+      next.chat_owner_whatsapp = sanitized;
+    } else {
+      next.whatsapp_number = sanitized;
+      next.chat_owner_whatsapp = sanitized;
+      if (
+        !Object.prototype.hasOwnProperty.call(patch, 'contact_whatsapp') ||
+        patch.contact_whatsapp === current.contact_whatsapp
+      ) {
+        next.contact_whatsapp = updatedWa;
+      }
+      if (
+        !Object.prototype.hasOwnProperty.call(patch, 'contact_phone') ||
+        patch.contact_phone === current.contact_phone
+      ) {
+        next.contact_phone = next.contact_whatsapp;
+      }
+    }
+  }
+
+  // Paired text & toggle aliases
+  syncPair('announcement_enabled', 'announcement_banner_enabled');
+  syncPair('announcement_text', 'announcement_banner_text');
+  syncPair('cta_banner_subheadline', 'cta_banner_subtext');
+  syncPair('cta_banner_button_text', 'cta_banner_button_label');
+  syncPair('availability_status', 'cta_banner_badge');
+  syncPair('hero_primary_cta_text', 'hero_cta_primary_label');
+  syncPair('hero_secondary_cta_text', 'hero_cta_secondary_label');
+  syncPair('contact_location_text', 'location');
+  syncPair('about_image_url', 'studio_image_url');
+  syncPair('seo_og_image', 'og_image');
+  syncPair('welcome_email_cta_text', 'welcome_email_cta_label');
+
+  return next as T;
+}
+
+/**
+ * Synchronizes paired ThemeSettings alias fields so CSS tokens and CMS theme editor
+ * stay consistent across background, accent, and typography properties.
+ */
+export function normalizeThemePatch<T extends Record<string, any>>(
+  current: T,
+  patch: Partial<T>
+): T {
+  const next: Record<string, any> = { ...current, ...patch };
+
+  const syncPair = (a: string, b: string) => {
+    const aProvided = Object.prototype.hasOwnProperty.call(patch, a) && patch[a] !== undefined;
+    const bProvided = Object.prototype.hasOwnProperty.call(patch, b) && patch[b] !== undefined;
+    const aChanged = aProvided && patch[a] !== current[a];
+    const bChanged = bProvided && patch[b] !== current[b];
+
+    if (aChanged && !bChanged) {
+      next[b] = patch[a];
+    } else if (bChanged && !aChanged) {
+      next[a] = patch[b];
+    } else if (aProvided && !bProvided && next[b] === undefined) {
+      next[b] = patch[a];
+    } else if (bProvided && !aProvided && next[a] === undefined) {
+      next[a] = patch[b];
+    }
+  };
+
+  syncPair('background_primary', 'bg_primary');
+  syncPair('background_secondary', 'bg_secondary');
+  syncPair('accent_primary', 'accent_color');
+  syncPair('font_body', 'font_sans');
+
+  return next as T;
+}
+
+/**
+ * Filters a full CMS state (including admin drafts) down to strictly published &
+ * visible public records so authenticated admins viewing the public site see the
+ * exact same published output as anonymous visitors.
+ */
+export function selectPublishedContent<
+  T extends {
+    navigation?: Array<{ visibility?: boolean; position: number }>;
+    pages?: Array<{ publication_status?: string }>;
+    pageSections?: Array<{ enabled?: boolean; position: number; section_type: string }>;
+    categories?: Array<{ visibility?: boolean; sort_order: number }>;
+    portfolio?: Array<{ published?: boolean; status?: string; order_index: number }>;
+    services?: Array<{ published?: boolean; visibility?: boolean; order_index: number }>;
+    packages?: Array<{ published?: boolean; order_index: number }>;
+    faqs?: Array<{ published?: boolean; visibility?: boolean; order_index: number }>;
+    testimonials?: Array<{
+      published?: boolean;
+      visibility?: boolean;
+      consent_status?: boolean;
+      order_index: number;
+    }>;
+    statistics?: Array<{ visibility?: boolean; order_index: number }>;
+  }
+>(state: T) {
+  const hiddenHomeSectionTypes = new Set(['header', 'footer', 'process', 'workflow']);
+
+  return {
+    ...state,
+    navigation: [...(state.navigation || [])]
+      .filter((n) => n.visibility !== false)
+      .sort((a, b) => a.position - b.position),
+    pages: [...(state.pages || [])].filter(
+      (p) => !p.publication_status || p.publication_status === 'published'
+    ),
+    pageSections: [...(state.pageSections || [])]
+      .filter((s) => s.enabled !== false && !hiddenHomeSectionTypes.has(s.section_type))
+      .sort((a, b) => a.position - b.position),
+    categories: [...(state.categories || [])]
+      .filter((c) => c.visibility !== false)
+      .sort((a, b) => a.sort_order - b.sort_order),
+    portfolio: [...(state.portfolio || [])]
+      .filter((p) => p.published !== false && (!p.status || p.status === 'published'))
+      .sort((a, b) => a.order_index - b.order_index),
+    services: [...(state.services || [])]
+      .filter((s) => s.published !== false && s.visibility !== false)
+      .sort((a, b) => a.order_index - b.order_index),
+    packages: [...(state.packages || [])]
+      .filter((pkg) => pkg.published !== false)
+      .sort((a, b) => a.order_index - b.order_index),
+    faqs: [...(state.faqs || [])]
+      .filter((f) => f.published !== false && f.visibility !== false)
+      .sort((a, b) => a.order_index - b.order_index),
+    testimonials: [...(state.testimonials || [])]
+      .filter(
+        (t) =>
+          t.published !== false &&
+          t.visibility !== false &&
+          t.consent_status !== false
+      )
+      .sort((a, b) => a.order_index - b.order_index),
+    statistics: [...(state.statistics || [])]
+      .filter((st) => st.visibility !== false)
+      .sort((a, b) => a.order_index - b.order_index),
+  };
+}
+
+export type ResolvedAppRoute =
+  | { type: 'admin' }
+  | { type: 'home' }
+  | { type: 'about' }
+  | { type: 'portfolio' }
+  | { type: 'portfolio_slug'; slug: string }
+  | { type: 'services' }
+  | { type: 'packages' }
+  | { type: 'contact' }
+  | { type: 'not_found'; path: string };
+
+/**
+ * Normalizes a URL pathname and resolves it to a known application route
+ * or an explicit 404 not_found route so invalid URLs never render blank views.
+ */
+export function resolveAppRoute(rawPathname: string): ResolvedAppRoute {
+  const withoutQuery = (rawPathname || '/').split(/[?#]/)[0] || '/';
+  const trimmed = withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') : withoutQuery;
+  const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+
+  if (normalized === '/cmssuperadmin2026' || normalized.startsWith('/cmssuperadmin2026/')) {
+    return { type: 'admin' };
+  }
+  if (normalized === '/' || normalized === '') return { type: 'home' };
+  if (normalized === '/about') return { type: 'about' };
+  if (normalized === '/portfolio') return { type: 'portfolio' };
+  if (normalized.startsWith('/portfolio/')) {
+    const slug = normalized.slice('/portfolio/'.length).trim();
+    if (slug && !slug.includes('/')) {
+      return { type: 'portfolio_slug', slug };
+    }
+    return { type: 'not_found', path: normalized };
+  }
+  if (normalized === '/services') return { type: 'services' };
+  if (normalized === '/packages') return { type: 'packages' };
+  if (normalized === '/contact') return { type: 'contact' };
+
+  return { type: 'not_found', path: normalized };
+}
+
+

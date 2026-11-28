@@ -1,0 +1,495 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Typography Families */
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-display: 'Syne', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Core Brand & Surface Palette */
+  --color-bg-canvas: #090A08;
+  --color-bg-secondary: #151813;
+  --color-card-surface: #20231E;
+  --color-card-elevated: #282C25;
+  --color-text-primary: #F6F7F3;
+  --color-text-secondary: #D4D7D0;
+  --color-text-muted: #A9AEA4;
+  --color-accent: #C5FF3D;
+  --color-accent-hover: #B4F028;
+  --color-border-subtle: rgba(255, 255, 255, 0.08);
+  --color-border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Semantic Status Palette (WCAG 2.2 AA Compliant) */
+  --color-success: #22C55E;
+  --color-warning: #F59E0B;
+  --color-error: #EF4444;
+  --color-info: #38BDF8;
+
+  /* Spacing Scale (4px / 8px rhythm) */
+  --spacing-section-sm: 3rem;
+  --spacing-section-md: 5rem;
+  --spacing-section-lg: 7rem;
+
+  /* Border Radii */
+  --radius-control: 0.75rem;
+  --radius-card: 1.5rem;
+  --radius-card-lg: 2rem;
+  --radius-pill: 9999px;
+
+  /* Elevation Shadows */
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.32);
+  --shadow-overlay: 0 24px 64px rgba(0, 0, 0, 0.65);
+  --shadow-cms-card: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+:root {
+  /* 1. Brand & Neutral Surfaces (Dark Editorial Public Theme) */
+  --bg-canvas: #090A08;
+  --bg-secondary: #151813;
+  --card-surface: #20231E;
+  --card-elevated: #282C25;
+  --text-primary: #F6F7F3;
+  --text-secondary: #D4D7D0;
+  --text-muted: #A9AEA4;
+  --accent-lime: #C5FF3D;
+  --accent-lime-hover: #B4F028;
+  --accent-on-lime: #090A08;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-hover: rgba(197, 255, 61, 0.45);
+  --focus-ring: #C5FF3D;
+  --focus-ring-offset: #090A08;
+
+  /* 2. Semantic Status Colors (Dark Theme Surfaces & Text) */
+  --status-success: #4ADE80;
+  --status-success-bg: rgba(34, 197, 94, 0.12);
+  --status-success-border: rgba(74, 222, 128, 0.32);
+
+  --status-warning: #FBBF24;
+  --status-warning-bg: rgba(245, 158, 11, 0.14);
+  --status-warning-border: rgba(251, 191, 36, 0.35);
+
+  --status-error: #F87171;
+  --status-error-bg: rgba(239, 68, 68, 0.12);
+  --status-error-border: rgba(248, 113, 113, 0.35);
+
+  --status-info: #38BDF8;
+  --status-info-bg: rgba(56, 189, 248, 0.12);
+  --status-info-border: rgba(56, 189, 248, 0.32);
+
+  /* 3. Spacing Scale (4px / 8px baseline) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+  --space-32: 128px;
+
+  /* 4. Border Radius & Width Tokens */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-input: 12px;
+  --radius-lg: 16px;
+  --radius-card: 24px;
+  --radius-card-lg: 32px;
+  --radius-pill: 9999px;
+  --border-width-thin: 1px;
+  --border-width-thick: 2px;
+
+  /* 5. Container Widths & Component Dimensions */
+  --container-sm: 640px;
+  --container-md: 768px;
+  --container-lg: 1024px;
+  --container-xl: 1280px;
+  --control-height-sm: 40px;
+  --control-height-md: 44px;
+  --control-height-lg: 48px;
+
+  /* 6. Icon Sizes */
+  --icon-xs: 14px;
+  --icon-sm: 16px;
+  --icon-md: 20px;
+  --icon-lg: 24px;
+
+  /* 7. Shadows & Elevation */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
+
+  /* 8. Animation Durations & Easing */
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --duration-slow: 380ms;
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* 9. Z-Index Layers */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-floating: 30;
+  --z-header: 40;
+  --z-drawer: 50;
+  --z-modal: 70;
+  --z-toast: 90;
+}
+
+/* Light SaaS Workspace Theme Tokens for /cmssuperadmin2026 */
+.cms-light-theme {
+  --bg-canvas: #F7F9FC;
+  --bg-secondary: #EEF2F7;
+  --card-surface: #FFFFFF;
+  --card-elevated: #FFFFFF;
+  --text-primary: #141519;
+  --text-secondary: #374151;
+  --text-muted: #525866;
+  --border-subtle: #E4E7EC;
+  --border-strong: #CBD5E1;
+  --focus-ring: #141519;
+  --focus-ring-offset: #FFFFFF;
+
+  --status-success: #15803D;
+  --status-success-bg: #ECFDF5;
+  --status-success-border: #A7F3D0;
+
+  --status-warning: #B45309;
+  --status-warning-bg: #FFFBEB;
+  --status-warning-border: #FDE68A;
+
+  --status-error: #B91C1C;
+  --status-error-bg: #FEF2F2;
+  --status-error-border: #FECACA;
+
+  --status-info: #0369A1;
+  --status-info-bg: #F0F9FF;
+  --status-info-border: #BAE6FD;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  letter-spacing: 0.01em;
+  word-spacing: 0.06em;
+  line-height: 1.55;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  text-size-adjust: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (min-width: 640px) {
+  body {
+    letter-spacing: 0.015em;
+    word-spacing: 0.11em;
+    line-height: 1.6;
+  }
+}
+
+button,
+input,
+select,
+textarea {
+  letter-spacing: 0.01em;
+  word-spacing: 0.06em;
+}
+
+@media (min-width: 640px) {
+  button,
+  input,
+  select,
+  textarea {
+    letter-spacing: 0.012em;
+    word-spacing: 0.1em;
+  }
+}
+
+.font-display {
+  font-synthesis-weight: none;
+  word-spacing: 0.1em;
+}
+
+@media (min-width: 640px) {
+  .font-display {
+    word-spacing: 0.15em;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+section[id] {
+  scroll-margin-top: 4.5rem;
+}
+
+@media (min-width: 640px) {
+  section[id] {
+    scroll-margin-top: 6rem;
+  }
+}
+
+/* Responsive media safety: prevent intrinsic images/media from overflowing narrow containers */
+img,
+video,
+canvas {
+  max-width: 100%;
+}
+
+/* Fast touch response without unintended double-tap zoom on controls */
+button,
+a,
+input,
+select,
+textarea,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+/* Accessible keyboard focus indicator (uses theme token so dark & CMS light themes both keep AA contrast) */
+:focus-visible {
+  outline: 2px solid var(--focus-ring, #C5FF3D);
+  outline-offset: 2px;
+}
+
+/* Accessible Skip-to-Content Link (WCAG 2.2 AA Bypass Blocks) */
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  padding: 0.625rem 1.125rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--accent-lime);
+  color: var(--accent-on-lime);
+  font-size: 0.875rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-md);
+  transform: translateY(-200%);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.skip-link:focus-visible,
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* Prevent iOS Safari automatic input zoom on focus (< 768px requires >= 16px) */
+@media screen and (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Guarantee comfortable >= 40px touch hit-targets across CMS dashboard controls on mobile */
+  .cms-light-theme button,
+  .cms-light-theme select,
+  .cms-light-theme a {
+    min-height: 40px !important;
+    min-width: 40px !important;
+  }
+}
+
+/* Safe-area inset utilities for iPhone notches, Dynamic Island, and home indicators */
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.safe-x {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+/* Hide scrollbars for horizontal touch filter strips and carousels (iOS momentum enabled) */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Standardized Responsive Container (1280px max, 16px small-mobile, 18px mobile, 24px tablet, 40px desktop) */
+.studio-container {
+  width: 100%;
+  max-width: var(--container-xl);
+  margin-left: auto;
+  margin-right: auto;
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 375px) {
+  .studio-container {
+    padding-left: max(1.125rem, env(safe-area-inset-left));
+    padding-right: max(1.125rem, env(safe-area-inset-right));
+  }
+}
+
+@media (min-width: 640px) {
+  .studio-container {
+    padding-left: max(1.5rem, env(safe-area-inset-left));
+    padding-right: max(1.5rem, env(safe-area-inset-right));
+  }
+}
+
+@media (min-width: 1024px) {
+  .studio-container {
+    padding-left: max(2.5rem, env(safe-area-inset-left));
+    padding-right: max(2.5rem, env(safe-area-inset-right));
+  }
+}
+
+/* Fluid Responsive Typography Scale — Syne SemiBold (600) keeps natural non-expanded proportions */
+.type-display {
+  font-family: var(--font-display);
+  font-size: clamp(1.75rem, 4.2vw + 0.65rem, 3.85rem);
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  word-spacing: 0.1em;
+  font-weight: 600;
+  font-synthesis-weight: none;
+  overflow-wrap: break-word;
+  text-rendering: optimizeLegibility;
+}
+
+.type-h1 {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 3.2vw + 0.55rem, 3.1rem);
+  line-height: 1.1;
+  letter-spacing: -0.008em;
+  word-spacing: 0.1em;
+  font-weight: 600;
+  font-synthesis-weight: none;
+  overflow-wrap: break-word;
+  text-rendering: optimizeLegibility;
+}
+
+.type-h2 {
+  font-family: var(--font-display);
+  font-size: clamp(1.3rem, 2.5vw + 0.45rem, 2.55rem);
+  line-height: 1.15;
+  letter-spacing: -0.004em;
+  word-spacing: 0.1em;
+  font-weight: 600;
+  font-synthesis-weight: none;
+  overflow-wrap: break-word;
+  text-rendering: optimizeLegibility;
+}
+
+.type-h3 {
+  font-family: var(--font-display);
+  font-size: clamp(1rem, 1.1vw + 0.52rem, 1.35rem);
+  line-height: 1.26;
+  letter-spacing: 0em;
+  word-spacing: 0.09em;
+  font-weight: 600;
+  font-synthesis-weight: none;
+  overflow-wrap: break-word;
+  text-rendering: optimizeLegibility;
+}
+
+.studio-eyebrow {
+  font-family: var(--font-sans);
+  font-size: clamp(0.6875rem, 0.25vw + 0.6rem, 0.75rem);
+  line-height: 1.45;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  word-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+@media (min-width: 640px) {
+  .type-display,
+  .type-h1,
+  .type-h2 {
+    word-spacing: 0.15em;
+  }
+  .studio-eyebrow {
+    letter-spacing: 0.1em;
+    word-spacing: 0.16em;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #090A08;
+}
+::-webkit-scrollbar-thumb {
+  background: #20231E;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #2E332A;
+}
+
+/* Tabular figures for pricing and metrics */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Diagonal Marquee Animation */
+@keyframes marquee {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee 25s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@keyframes skeletonPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.animate-skeleton {
+  animation: skeletonPulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .animate-marquee,
+  .animate-fadeIn,
+  .animate-skeleton {
+    animation: none !important;
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

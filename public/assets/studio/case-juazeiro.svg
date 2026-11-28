@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <radialGradient id="clayVessel" cx="35%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#C98359" />
+      <stop offset="48%" stop-color="#8C4B2B" />
+      <stop offset="85%" stop-color="#4A2210" />
+      <stop offset="100%" stop-color="#291106" />
+    </radialGradient>
+  </defs>
+
+  <!-- Stark Chiaroscuro Black Studio Backdrop -->
+  <rect width="800" height="600" fill="#060606" />
+
+  <!-- Sculptural Terracotta Ceramic Vessel (Matching Reference 2) -->
+  <g transform="translate(175, 130)">
+    <!-- Vessel Rim -->
+    <ellipse cx="225" cy="36" rx="115" ry="20" fill="#522612" stroke="#A6623B" stroke-width="4" />
+    <!-- Vessel Body -->
+    <path d="M110,36 C85,150 30,240 45,390 C55,445 395,445 405,390 C420,240 365,150 340,36 Z" fill="url(#clayVessel)" />
+    <!-- Embossed Ceramic Maker Stamp -->
+    <circle cx="225" cy="275" r="34" fill="none" stroke="#4A2210" stroke-width="3.5" opacity="0.85" />
+    <path d="M205,282 Q225,255 245,282" fill="none" stroke="#4A2210" stroke-width="3" opacity="0.85" />
+  </g>
+</svg>

@@ -1,0 +1,2906 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { INITIAL_CONTENT } from '../lib/initialData.js';
+import {
+  CMSContentState,
+  SiteSettings,
+  ThemeSettings,
+  NavigationItem,
+  PageRecord,
+  PageSectionRecord,
+  MediaAsset,
+  PortfolioCategoryRecord,
+  PortfolioItem,
+  ServiceItem,
+  PackageItem,
+  FaqItem,
+  TestimonialItem,
+  ProcessStepItem,
+  ProjectEnquiry,
+  BookingRecord,
+  SiteStatistic,
+  AdminAuditLog,
+  ContentRevision,
+  EmailSubscriber,
+  EmailDeliveryLog,
+  CRMLead,
+  CRMLeadStatus,
+  PhotographyInterest,
+  ChatConversation,
+  ChatMessage,
+} from '../types/database.js';
+import {
+  getSupabaseAdmin,
+  getSupabaseDiagnostics,
+  resolveSupabaseCredentials,
+  resetSupabaseCircuitBreaker,
+} from './supabaseAdmin.js';
+import {
+  normalizeSettingsPatch,
+  normalizeThemePatch,
+  sanitizeWhatsAppNumber,
+} from '../utils/logic.js';
+
+const IS_SERVERLESS_RUNTIME = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL
+);
+const DATA_DIR = IS_SERVERLESS_RUNTIME
+  ? path.join(os.tmpdir(), 'midecoys-cms-data')
+  : path.resolve(process.cwd(), '.data');
+const STORE_FILE = path.join(DATA_DIR, 'cms-store.json');
+
+/**
+ * Rate Limiter for Public Form Submissions (Inquiries, Email Capture, Chat, Bookings)
+ */
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+const rateLimitMap = new Map<string, RateBucket>();
+
+export function checkRateLimit(
+  ipOrKey: string,
+  maxRequests: number = 10,
+  windowMs: number = 60_000
+): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
+  const now = Date.now();
+  const existing = rateLimitMap.get(ipOrKey);
+
+  if (!existing || now > existing.resetAt) {
+    rateLimitMap.set(ipOrKey, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, remaining: maxRequests - 1, retryAfterSeconds: 0 };
+  }
+
+  if (existing.count >= maxRequests) {
+    const retryAfterSeconds = Math.ceil((existing.resetAt - now) / 1000);
+    return { allowed: false, remaining: 0, retryAfterSeconds };
+  }
+
+  existing.count += 1;
+  rateLimitMap.set(ipOrKey, existing);
+  return { allowed: true, remaining: maxRequests - existing.count, retryAfterSeconds: 0 };
+}
+
+export function resetRateLimitsForTest(): void {
+  rateLimitMap.clear();
+}
+
+export const ALLOWED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/svg+xml',
+  'image/avif',
+  'image/gif',
+]);
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+
+export function hashVisitorToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+function isLegacyPortugueseState(state: Partial<CMSContentState>): boolean {
+  const prefix = state?.settings?.hero_headline_prefix || '';
+  const navFirst = state?.navigation?.[0]?.label || '';
+  return (
+    prefix.includes('Oi, eu sou') ||
+    navFirst === 'Sobre' ||
+    state?.settings?.availability_status?.includes('AGENDA ABERTA') ||
+    false
+  );
+}
+
+/**
+ * CMS Persistence, High-Concurrency Edge Cache, Email Automation, CRM & Live Chat Service
+ */
+export class CMSDataService {
+  private state: CMSContentState;
+  private persistPath: string;
+  private isDefaultStore: boolean;
+
+  // High-concurrency in-memory edge cache for public reads (target: 100k concurrent visitors)
+  private publicCache: {
+    jsonString: string;
+    etag: string;
+    computedAt: number;
+    revalidatedAt: string;
+  } | null = null;
+
+  private metrics = {
+    startedAt: Date.now(),
+    publicCacheHits: 0,
+    publicCacheMisses: 0,
+    notModified304Responses: 0,
+    publicReadCount: 0,
+    adminMutationCount: 0,
+    inquiriesSubmitted: 0,
+    subscribersCaptured: 0,
+    welcomeEmailsSent: 0,
+    welcomeEmailsFailed: 0,
+    chatMessagesReceived: 0,
+    whatsappNotificationsQueued: 0,
+  };
+
+  constructor(customStorePath?: string) {
+    this.persistPath = customStorePath || STORE_FILE;
+    this.isDefaultStore = !customStorePath;
+    this.state = this.loadFromDisk();
+    if (this.isDefaultStore) {
+      this.syncWithSupabaseCloud().catch(() => {});
+    }
+  }
+
+  private applyStateMigrations(parsed: Partial<CMSContentState>): {
+    upgradedState: CMSContentState;
+    didMigrate: boolean;
+  } {
+    const base = JSON.parse(JSON.stringify(INITIAL_CONTENT)) as CMSContentState;
+    let didMigrate = false;
+
+    // Ensure all packages have a category, Naira currency (₦), and merge any newly seeded category packages
+    const existingPackages = (parsed.packages || base.packages).map((pkg) => {
+      if (!pkg.category) didMigrate = true;
+      const nextCurrency =
+        !pkg.currency || pkg.currency === 'R$' || pkg.currency === '$'
+          ? '₦'
+          : pkg.currency;
+      if (nextCurrency !== pkg.currency) didMigrate = true;
+
+      const nextInstallments = (pkg.installments_label || '')
+        .replace(/R\$\s?/g, '₦ ')
+        .replace(/\$\s?(?=\d)/g, '₦ ');
+      if (nextInstallments !== pkg.installments_label) didMigrate = true;
+
+      return {
+        ...pkg,
+        category: pkg.category || 'Commercial',
+        currency: nextCurrency,
+        installments_label: nextInstallments,
+      };
+    });
+    const existingPkgIds = new Set(existingPackages.map((p) => p.id));
+    for (const seedPkg of base.packages) {
+      if (!existingPkgIds.has(seedPkg.id)) {
+        didMigrate = true;
+        existingPackages.push({
+          ...seedPkg,
+          category: seedPkg.category || 'Commercial',
+          currency: '₦',
+        });
+      }
+    }
+
+    const mergedSettings: SiteSettings = {
+      ...base.settings,
+      ...(parsed.settings || {}),
+    };
+
+    // Upgrade currency symbol to Nigerian Naira (₦) if legacy R$ or $
+    if (
+      !mergedSettings.currency_symbol ||
+      mergedSettings.currency_symbol === 'R$' ||
+      mergedSettings.currency_symbol === '$'
+    ) {
+      didMigrate = true;
+      mergedSettings.currency_symbol = '₦';
+    }
+
+    // Apply Focus Mode cleanup defaults if not yet migrated
+    if (!parsed.settings || parsed.settings.hero_show_card_1 === undefined) {
+      didMigrate = true;
+      mergedSettings.navbar_show_availability = false;
+      mergedSettings.navbar_show_guide_button = false;
+      mergedSettings.hero_show_featured_case = false;
+      mergedSettings.hero_show_card_1 = false;
+      mergedSettings.about_show_stats = false;
+    }
+
+    const upgradedState: CMSContentState = {
+      ...base,
+      ...parsed,
+      settings: mergedSettings,
+      theme: { ...base.theme, ...(parsed.theme || {}) },
+      packages: existingPackages,
+      subscribers: parsed.subscribers || base.subscribers,
+      emailLogs: parsed.emailLogs || base.emailLogs,
+      crmLeads: parsed.crmLeads || base.crmLeads,
+      chatConversations: parsed.chatConversations || base.chatConversations,
+    };
+
+    return { upgradedState, didMigrate };
+  }
+
+  private async syncWithSupabaseCloud(): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (!sb) return;
+    const { privateBucket } = getSupabaseDiagnostics();
+    try {
+      const { data, error } = await sb.storage
+        .from(privateBucket)
+        .download('cms-database-state.json');
+
+      if (!error && data) {
+        const text = await data.text();
+        const remoteState = JSON.parse(text) as Partial<CMSContentState>;
+        if (remoteState && remoteState.settings && !isLegacyPortugueseState(remoteState)) {
+          const { upgradedState, didMigrate } = this.applyStateMigrations({
+            ...this.state,
+            ...remoteState,
+          });
+          this.state = upgradedState;
+          this.invalidatePublicCache();
+          this.writeLocalFile(this.state);
+          if (didMigrate) {
+            await sb.storage
+              .from(privateBucket)
+              .upload('cms-database-state.json', Buffer.from(JSON.stringify(this.state, null, 2)), {
+                contentType: 'application/json',
+                upsert: true,
+              });
+          }
+          return;
+        }
+      }
+
+      await sb.storage
+        .from(privateBucket)
+        .upload('cms-database-state.json', Buffer.from(JSON.stringify(this.state, null, 2)), {
+          contentType: 'application/json',
+          upsert: true,
+        });
+    } catch {
+      // Non-fatal fallback to local disk store
+    }
+  }
+
+  public async checkSupabaseHealth(): Promise<{
+    diagnostics: ReturnType<typeof getSupabaseDiagnostics>;
+    connected: boolean;
+    network: {
+      reachable: boolean;
+      status?: number;
+      errorCode?: string;
+      errorMessage?: string;
+    };
+    storage: {
+      ok: boolean;
+      buckets: string[];
+      stateFileSynced: boolean;
+      error?: string;
+    };
+    tables: Record<string, { ok: boolean; count?: number | null; error?: string }>;
+  }> {
+    const diagnostics = getSupabaseDiagnostics();
+    const sb = getSupabaseAdmin();
+    if (!sb) {
+      return {
+        diagnostics,
+        connected: false,
+        network: {
+          reachable: false,
+          errorMessage: 'Supabase environment variables are not configured.',
+        },
+        storage: {
+          ok: false,
+          buckets: [],
+          stateFileSynced: false,
+          error: 'Supabase environment variables are not configured.',
+        },
+        tables: {},
+      };
+    }
+
+    resetSupabaseCircuitBreaker();
+    const { url, serviceKey } = resolveSupabaseCredentials();
+    const network: {
+      reachable: boolean;
+      status?: number;
+      errorCode?: string;
+      errorMessage?: string;
+    } = { reachable: false };
+
+    try {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 4500);
+      try {
+        const probeRes = await fetch(`${url.replace(/\/$/, '')}/rest/v1/`, {
+          method: 'HEAD',
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+          },
+          signal: ac.signal,
+        });
+        network.reachable = probeRes.status < 500;
+        network.status = probeRes.status;
+        if (probeRes.status >= 500) {
+          network.errorCode = `HTTP_${probeRes.status}`;
+          network.errorMessage =
+            probeRes.status === 521
+              ? 'Supabase origin returned HTTP 521 (Web Server Is Down — project is likely paused in the Supabase dashboard and needs to be restored).'
+              : `Supabase origin returned HTTP ${probeRes.status}.`;
+          return {
+            diagnostics,
+            connected: false,
+            network,
+            storage: {
+              ok: false,
+              buckets: [],
+              stateFileSynced: false,
+              error: network.errorMessage,
+            },
+            tables: {},
+          };
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err: any) {
+      network.reachable = false;
+      network.errorCode = err?.cause?.code || err?.code || err?.name || 'FETCH_ERROR';
+      network.errorMessage = err?.cause?.message || err?.message || 'Unable to reach Supabase host.';
+      return {
+        diagnostics,
+        connected: false,
+        network,
+        storage: {
+          ok: false,
+          buckets: [],
+          stateFileSynced: false,
+          error: `${network.errorCode}: ${network.errorMessage}`,
+        },
+        tables: {},
+      };
+    }
+
+    let storageOk = false;
+    let buckets: string[] = [];
+    let stateFileSynced = false;
+    let storageError: string | undefined;
+
+    try {
+      const { data: bucketList, error: bErr } = await sb.storage.listBuckets();
+      if (bErr) {
+        storageError = bErr.message;
+      } else {
+        buckets = (bucketList || []).map((b) => b.name);
+        storageOk = true;
+
+        // Auto-provision required buckets if missing
+        if (!buckets.includes(diagnostics.publicBucket)) {
+          const { error: pubErr } = await sb.storage.createBucket(diagnostics.publicBucket, {
+            public: true,
+          });
+          if (!pubErr) buckets.push(diagnostics.publicBucket);
+        }
+        if (!buckets.includes(diagnostics.privateBucket)) {
+          const { error: privErr } = await sb.storage.createBucket(diagnostics.privateBucket, {
+            public: false,
+          });
+          if (!privErr) buckets.push(diagnostics.privateBucket);
+        }
+      }
+
+      const { data: files, error: fErr } = await sb.storage
+        .from(diagnostics.privateBucket)
+        .list('', { search: 'cms-database-state.json' });
+      if (!fErr && Array.isArray(files)) {
+        stateFileSynced = files.some((f) => f.name === 'cms-database-state.json');
+      }
+      if (!stateFileSynced) {
+        const { error: upErr } = await sb.storage
+          .from(diagnostics.privateBucket)
+          .upload('cms-database-state.json', Buffer.from(JSON.stringify(this.state, null, 2)), {
+            contentType: 'application/json',
+            upsert: true,
+          });
+        if (!upErr) {
+          stateFileSynced = true;
+        } else if (!storageError) {
+          storageError = upErr.message;
+        }
+      }
+    } catch (err: any) {
+      storageError = err?.message || 'Storage connectivity check failed.';
+    }
+
+    const tableNames = [
+      'site_settings',
+      'theme_settings',
+      'portfolio_categories',
+      'portfolio_projects',
+      'services',
+      'packages',
+      'faqs',
+      'testimonials',
+      'inquiries',
+      'bookings',
+      'media_assets',
+      'email_subscribers',
+      'admin_audit_logs',
+      'content_revisions',
+    ];
+    const tables: Record<string, { ok: boolean; count?: number | null; error?: string }> = {};
+    await Promise.all(
+      tableNames.map(async (table) => {
+        try {
+          const { count, error } = await sb.from(table).select('*', { count: 'exact', head: true });
+          tables[table] = error ? { ok: false, error: error.message } : { ok: true, count };
+        } catch (err: any) {
+          tables[table] = { ok: false, error: err?.message || 'Query failed' };
+        }
+      })
+    );
+
+    const anyTableOk = Object.values(tables).some((t) => t.ok);
+    return {
+      diagnostics,
+      connected: storageOk || anyTableOk,
+      network,
+      storage: {
+        ok: storageOk,
+        buckets,
+        stateFileSynced,
+        error: storageError,
+      },
+      tables,
+    };
+  }
+
+  private loadFromDisk(): CMSContentState {
+    try {
+      if (fs.existsSync(this.persistPath)) {
+        const raw = fs.readFileSync(this.persistPath, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<CMSContentState>;
+
+        // Automatically upgrade legacy Portuguese seed state to the English localization
+        if (isLegacyPortugueseState(parsed)) {
+          const upgraded = JSON.parse(JSON.stringify(INITIAL_CONTENT)) as CMSContentState;
+          this.saveToDisk(upgraded);
+          return upgraded;
+        }
+
+        const { upgradedState } = this.applyStateMigrations(parsed);
+        this.writeLocalFile(upgradedState);
+        return upgradedState;
+      }
+    } catch (err) {
+      console.warn('Warning loading CMS store from disk, initializing from seed:', err);
+    }
+    const fresh = JSON.parse(JSON.stringify(INITIAL_CONTENT)) as CMSContentState;
+    this.saveToDisk(fresh);
+    return fresh;
+  }
+
+  private writeLocalFile(nextState: CMSContentState): void {
+    try {
+      const dir = path.dirname(this.persistPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const tempFile = `${this.persistPath}.tmp`;
+      fs.writeFileSync(tempFile, JSON.stringify(nextState, null, 2), 'utf-8');
+      fs.renameSync(tempFile, this.persistPath);
+    } catch (err) {
+      console.error('Error persisting CMS store to disk:', err);
+    }
+  }
+
+  public invalidatePublicCache(): void {
+    this.publicCache = null;
+  }
+
+  private saveToDisk(nextState: CMSContentState = this.state): void {
+    this.invalidatePublicCache();
+    this.writeLocalFile(nextState);
+
+    if (this.isDefaultStore) {
+      const sb = getSupabaseAdmin();
+      if (sb) {
+        const { privateBucket } = getSupabaseDiagnostics();
+        sb.storage
+          .from(privateBucket)
+          .upload('cms-database-state.json', Buffer.from(JSON.stringify(nextState, null, 2)), {
+            contentType: 'application/json',
+            upsert: true,
+          })
+          .then(
+            () => {},
+            () => {}
+          );
+      }
+    }
+  }
+
+  /**
+   * Record an Audit Log entry & Content Revision snapshot atomically
+   */
+  public recordAuditAndRevision(params: {
+    actor: string;
+    action: string;
+    tableName: string;
+    recordId: string;
+    snapshot?: unknown;
+    summary?: string;
+    details?: Record<string, unknown>;
+  }): { audit: AdminAuditLog; revision?: ContentRevision } {
+    this.metrics.adminMutationCount += 1;
+    const now = new Date().toISOString();
+    const audit: AdminAuditLog = {
+      id: `audit-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      actor: params.actor,
+      action: params.action,
+      table_name: params.tableName,
+      record_id: params.recordId,
+      details: params.details || {},
+      created_at: now,
+    };
+
+    this.state.auditLogs.unshift(audit);
+    if (this.state.auditLogs.length > 250) {
+      this.state.auditLogs = this.state.auditLogs.slice(0, 250);
+    }
+
+    let revision: ContentRevision | undefined;
+    if (params.snapshot !== undefined) {
+      revision = {
+        id: `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        entity: params.tableName,
+        record_id: params.recordId,
+        snapshot: JSON.parse(JSON.stringify(params.snapshot)),
+        editor: params.actor,
+        summary: params.summary || `${params.action} on ${params.tableName}`,
+        created_at: now,
+      };
+      this.state.revisions.unshift(revision);
+      if (this.state.revisions.length > 100) {
+        this.state.revisions = this.state.revisions.slice(0, 100);
+      }
+    }
+
+    this.state.lastRevalidatedAt = now;
+    this.saveToDisk();
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      sb.from('admin_audit_logs')
+        .insert({
+          actor: audit.actor,
+          action: audit.action,
+          table_name: audit.table_name,
+          record_id: audit.record_id,
+          details: audit.details,
+        })
+        .then(
+          () => {},
+          () => {}
+        );
+
+      if (revision) {
+        sb.from('content_revisions')
+          .insert({
+            entity: revision.entity,
+            record_id: revision.record_id,
+            snapshot: revision.snapshot,
+            editor: revision.editor,
+            summary: revision.summary,
+          })
+          .then(
+            () => {},
+            () => {}
+          );
+      }
+    }
+
+    return { audit, revision };
+  }
+
+  /**
+   * PUBLIC QUERY: Returns strictly published/visible records (enforcing RLS equivalent)
+   * Never leaks private PII (enquiries, subscribers, CRM leads, chat messages, audit logs).
+   */
+  public getPublishedContent() {
+    const hiddenHomeSectionTypes = new Set(['header', 'footer', 'process', 'workflow']);
+    return {
+      settings: this.state.settings,
+      theme: this.state.theme,
+      navigation: [...this.state.navigation]
+        .filter((n) => n.visibility !== false)
+        .sort((a, b) => a.position - b.position),
+      pages: this.state.pages.filter((p) => p.publication_status === 'published'),
+      pageSections: [...this.state.pageSections]
+        .filter((s) => s.enabled !== false && !hiddenHomeSectionTypes.has(s.section_type))
+        .sort((a, b) => a.position - b.position),
+      categories: [...this.state.categories]
+        .filter((c) => c.visibility !== false)
+        .sort((a, b) => a.sort_order - b.sort_order),
+      portfolio: [...this.state.portfolio]
+        .filter((p) => p.published !== false && (p.status === 'published' || !p.status))
+        .sort((a, b) => a.order_index - b.order_index),
+      services: [...this.state.services]
+        .filter((s) => s.published !== false && (s.visibility ?? true))
+        .sort((a, b) => a.order_index - b.order_index),
+      packages: [...this.state.packages]
+        .filter((pkg) => pkg.published !== false)
+        .sort((a, b) => a.order_index - b.order_index),
+      faqs: [...this.state.faqs]
+        .filter((f) => f.published !== false && (f.visibility ?? true))
+        .sort((a, b) => a.order_index - b.order_index),
+      testimonials: [...this.state.testimonials]
+        .filter((t) => t.published !== false && (t.visibility ?? true) && (t.consent_status ?? true))
+        .sort((a, b) => a.order_index - b.order_index),
+      processSteps: [...this.state.processSteps].sort((a, b) => a.order_index - b.order_index),
+      statistics: [...this.state.statistics]
+        .filter((st) => st.visibility !== false)
+        .sort((a, b) => a.order_index - b.order_index),
+      mediaAssets: this.state.mediaAssets.filter((m) => !m.is_private),
+      lastRevalidatedAt: this.state.lastRevalidatedAt,
+    };
+  }
+
+  /**
+   * HIGH-CONCURRENCY EDGE CACHE: Pre-serializes JSON + SHA-1 ETag in memory
+   * Avoids repeated sorting/filtering/serialization across 100,000 concurrent requests.
+   */
+  public getCachedPublishedPayload(ifNoneMatchHeader?: string): {
+    notModified: boolean;
+    jsonString: string;
+    etag: string;
+    cacheStatus: 'HIT' | 'MISS';
+  } {
+    this.metrics.publicReadCount += 1;
+    let cacheStatus: 'HIT' | 'MISS' = 'HIT';
+
+    if (!this.publicCache) {
+      cacheStatus = 'MISS';
+      this.metrics.publicCacheMisses += 1;
+      const payload = this.getPublishedContent();
+      const jsonString = JSON.stringify(payload);
+      const etag = `W/"${crypto.createHash('sha1').update(jsonString).digest('hex')}"`;
+      this.publicCache = {
+        jsonString,
+        etag,
+        computedAt: Date.now(),
+        revalidatedAt: this.state.lastRevalidatedAt || new Date().toISOString(),
+      };
+    } else {
+      this.metrics.publicCacheHits += 1;
+    }
+
+    const cache = this.publicCache;
+
+    if (ifNoneMatchHeader && ifNoneMatchHeader === cache.etag) {
+      this.metrics.notModified304Responses += 1;
+      return {
+        notModified: true,
+        jsonString: '',
+        etag: cache.etag,
+        cacheStatus,
+      };
+    }
+
+    return {
+      notModified: false,
+      jsonString: cache.jsonString,
+      etag: cache.etag,
+      cacheStatus,
+    };
+  }
+
+  /**
+   * ADMIN QUERY: Returns full CMS state including drafts, inquiries, bookings, CRM leads, subscribers, chat, and logs
+   */
+  public getAdminState(): CMSContentState & {
+    diagnostics: ReturnType<typeof getSupabaseDiagnostics>;
+    metrics: ReturnType<CMSDataService['getHealthAndMetrics']>;
+  } {
+    return {
+      ...this.state,
+      diagnostics: getSupabaseDiagnostics(),
+      metrics: this.getHealthAndMetrics(),
+    };
+  }
+
+  public getHealthAndMetrics() {
+    const totalCacheLookups = this.metrics.publicCacheHits + this.metrics.publicCacheMisses;
+    const hitRatio =
+      totalCacheLookups > 0
+        ? Number(((this.metrics.publicCacheHits / totalCacheLookups) * 100).toFixed(2))
+        : 100;
+
+    return {
+      status: 'healthy',
+      uptimeSeconds: Math.floor((Date.now() - this.metrics.startedAt) / 1000),
+      cache: {
+        active: Boolean(this.publicCache),
+        etag: this.publicCache?.etag || null,
+        lastRevalidatedAt: this.state.lastRevalidatedAt,
+        hits: this.metrics.publicCacheHits,
+        misses: this.metrics.publicCacheMisses,
+        notModified304: this.metrics.notModified304Responses,
+        hitRatioPercent: hitRatio,
+      },
+      counters: {
+        publicReadCount: this.metrics.publicReadCount,
+        adminMutationCount: this.metrics.adminMutationCount,
+        inquiriesSubmitted: this.metrics.inquiriesSubmitted,
+        subscribersCaptured: this.metrics.subscribersCaptured,
+        welcomeEmailsSent: this.metrics.welcomeEmailsSent,
+        welcomeEmailsFailed: this.metrics.welcomeEmailsFailed,
+        chatMessagesReceived: this.metrics.chatMessagesReceived,
+        whatsappNotificationsQueued: this.metrics.whatsappNotificationsQueued,
+      },
+      database: getSupabaseDiagnostics(),
+    };
+  }
+
+  // 1. Update Site Settings
+  public async updateSettings(patch: Partial<SiteSettings>, actor: string): Promise<SiteSettings> {
+    const now = new Date().toISOString();
+    this.state.settings = {
+      ...normalizeSettingsPatch(this.state.settings, patch),
+      updated_at: now,
+    };
+
+    // Keep homepage PageRecord SEO fields synced with global SEO settings
+    const homePage = this.state.pages.find((p) => p.id === 'page-home' || p.slug === '/');
+    if (homePage) {
+      if (patch.seo_title !== undefined) homePage.seo_title = this.state.settings.seo_title;
+      if (patch.seo_description !== undefined) {
+        homePage.seo_description = this.state.settings.seo_description;
+      }
+      if (patch.seo_og_image !== undefined || patch.og_image !== undefined) {
+        homePage.seo_og_image =
+          this.state.settings.seo_og_image || this.state.settings.og_image || homePage.seo_og_image;
+      }
+      homePage.updated_at = now;
+    }
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('site_settings').upsert(this.state.settings);
+      } catch {
+        // Authoritative state is already persisted to Supabase Storage & local store
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_SETTINGS',
+      tableName: 'site_settings',
+      recordId: this.state.settings.id,
+      snapshot: this.state.settings,
+      summary: 'Updated general site settings, CTAs, and SEO metadata',
+    });
+
+    return this.state.settings;
+  }
+
+  // 2. Update Theme Settings
+  public async updateTheme(patch: Partial<ThemeSettings>, actor: string): Promise<ThemeSettings> {
+    this.state.theme = {
+      ...normalizeThemePatch(this.state.theme, patch),
+      updated_at: new Date().toISOString(),
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('theme_settings').upsert(this.state.theme);
+      } catch {
+        // Non-fatal mirror error; storage snapshot remains authoritative
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_THEME',
+      tableName: 'theme_settings',
+      recordId: this.state.theme.id,
+      snapshot: this.state.theme,
+      summary: 'Updated color palette, typography, and motion tokens',
+    });
+
+    return this.state.theme;
+  }
+
+  // 3. Navigation Items CRUD & Reorder
+  public async upsertNavigationItem(item: Partial<NavigationItem>, actor: string): Promise<NavigationItem> {
+    const now = new Date().toISOString();
+    let record: NavigationItem;
+
+    if (item.id) {
+      const idx = this.state.navigation.findIndex((n) => n.id === item.id);
+      if (idx !== -1) {
+        record = { ...this.state.navigation[idx], ...item, updated_at: now };
+        this.state.navigation[idx] = record;
+      } else {
+        record = {
+          id: item.id,
+          label: item.label || 'New Link',
+          url: item.url || '/',
+          position: item.position ?? this.state.navigation.length + 1,
+          visibility: item.visibility ?? true,
+          created_at: now,
+        };
+        this.state.navigation.push(record);
+      }
+    } else {
+      record = {
+        id: `nav-${Date.now()}`,
+        label: item.label || 'New Link',
+        url: item.url || '/',
+        position: item.position ?? this.state.navigation.length + 1,
+        visibility: item.visibility ?? true,
+        created_at: now,
+      };
+      this.state.navigation.push(record);
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPSERT_NAVIGATION',
+      tableName: 'navigation_items',
+      recordId: record.id,
+      snapshot: record,
+      summary: `Navigation link saved: ${record.label}`,
+    });
+
+    return record;
+  }
+
+  public async deleteNavigationItem(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.navigation.find((n) => n.id === id);
+    if (!existing) return false;
+    this.state.navigation = this.state.navigation.filter((n) => n.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_NAVIGATION',
+      tableName: 'navigation_items',
+      recordId: id,
+      summary: `Deleted navigation link: ${existing.label}`,
+    });
+    return true;
+  }
+
+  // 4. Portfolio Projects CRUD & Reorder
+  public async createPortfolioProject(item: Partial<PortfolioItem>, actor: string): Promise<PortfolioItem> {
+    const now = new Date().toISOString();
+    const newItem: PortfolioItem = {
+      id: item.id || `case-${Date.now()}`,
+      slug: item.slug || `project-${Date.now()}`,
+      title: item.title || 'New Photography Project',
+      category: item.category || 'Commercial',
+      client: item.client || '',
+      year: item.year || 2025,
+      project_date: String(item.year || 2025),
+      cover_image: item.cover_image || '/assets/studio/case-marete.svg',
+      gallery_images: item.gallery_images?.length
+        ? item.gallery_images
+        : [item.cover_image || '/assets/studio/case-marete.svg'],
+      summary: item.summary || '',
+      description: item.description || '',
+      deliverables: item.deliverables || [],
+      metrics_badge: item.metrics_badge,
+      camera_gear: item.camera_gear,
+      status: item.status || (item.published === false ? 'draft' : 'published'),
+      featured: item.featured ?? false,
+      order_index: item.order_index ?? this.state.portfolio.length + 1,
+      published: item.published ?? true,
+      created_at: now,
+      updated_at: now,
+    };
+
+    this.state.portfolio.push(newItem);
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('portfolio_projects').upsert({
+          id: newItem.id,
+          slug: newItem.slug,
+          title: newItem.title,
+          category_name: newItem.category,
+          client: newItem.client,
+          year: newItem.year,
+          cover_image: newItem.cover_image,
+          summary: newItem.summary,
+          description: newItem.description,
+          deliverables: newItem.deliverables,
+          metrics_badge: newItem.metrics_badge,
+          camera_gear: newItem.camera_gear,
+          status: newItem.status,
+          published: newItem.published,
+          featured: newItem.featured,
+          order_index: newItem.order_index,
+        });
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_PORTFOLIO_PROJECT',
+      tableName: 'portfolio_projects',
+      recordId: newItem.id,
+      snapshot: newItem,
+      summary: `Created project: ${newItem.title}`,
+    });
+
+    return newItem;
+  }
+
+  public async updatePortfolioProject(
+    id: string,
+    patch: Partial<PortfolioItem>,
+    actor: string
+  ): Promise<PortfolioItem | null> {
+    const idx = this.state.portfolio.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+
+    const updated: PortfolioItem = {
+      ...this.state.portfolio[idx],
+      ...patch,
+      status:
+        patch.status ??
+        (patch.published === false
+          ? 'draft'
+          : patch.published === true
+          ? 'published'
+          : this.state.portfolio[idx].status),
+      updated_at: new Date().toISOString(),
+    };
+    this.state.portfolio[idx] = updated;
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb
+          .from('portfolio_projects')
+          .update({
+            title: updated.title,
+            slug: updated.slug,
+            category_name: updated.category,
+            client: updated.client,
+            year: updated.year,
+            cover_image: updated.cover_image,
+            summary: updated.summary,
+            description: updated.description,
+            deliverables: updated.deliverables,
+            metrics_badge: updated.metrics_badge,
+            camera_gear: updated.camera_gear,
+            status: updated.status,
+            published: updated.published,
+            featured: updated.featured,
+            order_index: updated.order_index,
+          })
+          .eq('id', id);
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_PORTFOLIO_PROJECT',
+      tableName: 'portfolio_projects',
+      recordId: id,
+      snapshot: updated,
+      summary: `Updated project: ${updated.title}`,
+    });
+
+    return updated;
+  }
+
+  public async deletePortfolioProject(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.portfolio.find((p) => p.id === id);
+    if (!existing) return false;
+
+    this.state.portfolio = this.state.portfolio.filter((p) => p.id !== id);
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('portfolio_projects').delete().eq('id', id);
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_PORTFOLIO_PROJECT',
+      tableName: 'portfolio_projects',
+      recordId: id,
+      snapshot: existing,
+      summary: `Deleted project: ${existing.title}`,
+    });
+
+    return true;
+  }
+
+  // 5. Services CRUD
+  public async createService(srv: Partial<ServiceItem>, actor: string): Promise<ServiceItem> {
+    const newItem: ServiceItem = {
+      id: srv.id || `service-${Date.now()}`,
+      number_code: srv.number_code || String(this.state.services.length + 1).padStart(2, '0'),
+      title: srv.title || 'New Service',
+      description: srv.description || '',
+      deliverables_summary: srv.deliverables_summary || '',
+      icon: srv.icon || 'Camera',
+      image_url: srv.image_url,
+      features: srv.features || [],
+      tags: srv.tags || [],
+      turnaround_weeks: srv.turnaround_weeks || '2 weeks',
+      starting_price: srv.starting_price ?? 2800,
+      order_index: srv.order_index ?? this.state.services.length + 1,
+      visibility: srv.visibility ?? true,
+      published: srv.published ?? true,
+      created_at: new Date().toISOString(),
+    };
+    this.state.services.push(newItem);
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_SERVICE',
+      tableName: 'services',
+      recordId: newItem.id,
+      snapshot: newItem,
+      summary: `Created service: ${newItem.title}`,
+    });
+
+    return newItem;
+  }
+
+  public async updateService(id: string, patch: Partial<ServiceItem>, actor: string): Promise<ServiceItem | null> {
+    const idx = this.state.services.findIndex((s) => s.id === id);
+    if (idx === -1) return null;
+    const updated: ServiceItem = { ...this.state.services[idx], ...patch };
+    this.state.services[idx] = updated;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_SERVICE',
+      tableName: 'services',
+      recordId: id,
+      snapshot: updated,
+      summary: `Updated service: ${updated.title}`,
+    });
+
+    return updated;
+  }
+
+  public async deleteService(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.services.find((s) => s.id === id);
+    if (!existing) return false;
+    this.state.services = this.state.services.filter((s) => s.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_SERVICE',
+      tableName: 'services',
+      recordId: id,
+      snapshot: existing,
+      summary: `Deleted service: ${existing.title}`,
+    });
+    return true;
+  }
+
+  // 6. Packages CRUD
+  public async createPackage(pkg: Partial<PackageItem>, actor: string): Promise<PackageItem> {
+    const newItem: PackageItem = {
+      id: pkg.id || `pkg-${Date.now()}`,
+      name: pkg.name || 'New Package',
+      category: (pkg.category || 'Commercial').trim(),
+      subtitle: pkg.subtitle || '',
+      timeframe_label: pkg.timeframe_label || pkg.duration || '4 WEEKS',
+      duration: pkg.duration || pkg.timeframe_label || '4 WEEKS',
+      price: pkg.price ?? 3500,
+      currency: pkg.currency || this.state.settings.currency_symbol || '₦',
+      installments_label: pkg.installments_label || 'or 3x interest-free',
+      cash_discount_label: pkg.cash_discount_label || 'or 5% upfront discount',
+      features: pkg.features || [],
+      is_popular: pkg.is_popular ?? false,
+      highlight: pkg.highlight ?? pkg.is_popular ?? false,
+      cta_text: pkg.cta_text || 'Select Package',
+      order_index: pkg.order_index ?? this.state.packages.length + 1,
+      published: pkg.published ?? true,
+      created_at: new Date().toISOString(),
+    };
+    this.state.packages.push(newItem);
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_PACKAGE',
+      tableName: 'packages',
+      recordId: newItem.id,
+      snapshot: newItem,
+      summary: `Created package: ${newItem.name} (${newItem.category})`,
+    });
+
+    return newItem;
+  }
+
+  public async updatePackage(id: string, patch: Partial<PackageItem>, actor: string): Promise<PackageItem | null> {
+    const idx = this.state.packages.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    const current = this.state.packages[idx];
+    const nextTimeframe =
+      patch.timeframe_label !== undefined
+        ? patch.timeframe_label
+        : patch.duration !== undefined
+        ? patch.duration
+        : current.timeframe_label;
+    const updated: PackageItem = {
+      ...current,
+      ...patch,
+      category:
+        patch.category !== undefined
+          ? patch.category.trim() || 'Commercial'
+          : current.category || 'Commercial',
+      timeframe_label: nextTimeframe,
+      duration: patch.duration ?? nextTimeframe,
+      highlight: patch.highlight ?? patch.is_popular ?? current.is_popular,
+    };
+    this.state.packages[idx] = updated;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_PACKAGE',
+      tableName: 'packages',
+      recordId: id,
+      snapshot: updated,
+      summary: `Updated package: ${updated.name}`,
+    });
+
+    return updated;
+  }
+
+  public async deletePackage(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.packages.find((p) => p.id === id);
+    if (!existing) return false;
+    this.state.packages = this.state.packages.filter((p) => p.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_PACKAGE',
+      tableName: 'packages',
+      recordId: id,
+      snapshot: existing,
+      summary: `Deleted package: ${existing.name}`,
+    });
+    return true;
+  }
+
+  // 7. FAQs CRUD
+  public async createFaq(faq: Partial<FaqItem>, actor: string): Promise<FaqItem> {
+    const newItem: FaqItem = {
+      id: faq.id || `faq-${Date.now()}`,
+      question: faq.question || '',
+      answer: faq.answer || '',
+      order_index: faq.order_index ?? this.state.faqs.length + 1,
+      visibility: faq.visibility ?? true,
+      published: faq.published ?? true,
+      created_at: new Date().toISOString(),
+    };
+    this.state.faqs.push(newItem);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_FAQ',
+      tableName: 'faqs',
+      recordId: newItem.id,
+      snapshot: newItem,
+      summary: `Created FAQ: ${newItem.question}`,
+    });
+    return newItem;
+  }
+
+  public async updateFaq(id: string, patch: Partial<FaqItem>, actor: string): Promise<FaqItem | null> {
+    const idx = this.state.faqs.findIndex((f) => f.id === id);
+    if (idx === -1) return null;
+    const updated = { ...this.state.faqs[idx], ...patch };
+    this.state.faqs[idx] = updated;
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_FAQ',
+      tableName: 'faqs',
+      recordId: id,
+      snapshot: updated,
+      summary: `Updated FAQ: ${updated.question}`,
+    });
+    return updated;
+  }
+
+  public async deleteFaq(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.faqs.find((f) => f.id === id);
+    if (!existing) return false;
+    this.state.faqs = this.state.faqs.filter((f) => f.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_FAQ',
+      tableName: 'faqs',
+      recordId: id,
+      snapshot: existing,
+      summary: `Deleted FAQ: ${existing.question}`,
+    });
+    return true;
+  }
+
+  // 8. Testimonials CRUD
+  public async createTestimonial(test: Partial<TestimonialItem>, actor: string): Promise<TestimonialItem> {
+    const newItem: TestimonialItem = {
+      id: test.id || `test-${Date.now()}`,
+      quote: test.quote || '',
+      client_name: test.client_name || '',
+      client_role: test.client_role || '',
+      client_company: test.client_company || '',
+      photo_url: test.photo_url,
+      rating: test.rating ?? 5.0,
+      category_tag: test.category_tag || 'PHOTOGRAPHY',
+      avatar_initials:
+        test.avatar_initials ||
+        (test.client_name || 'DA')
+          .split(' ')
+          .map((n) => n[0])
+          .join('')
+          .slice(0, 2)
+          .toUpperCase(),
+      consent_status: test.consent_status ?? true,
+      order_index: test.order_index ?? this.state.testimonials.length + 1,
+      visibility: test.visibility ?? true,
+      published: test.published ?? true,
+      created_at: new Date().toISOString(),
+    };
+    this.state.testimonials.push(newItem);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_TESTIMONIAL',
+      tableName: 'testimonials',
+      recordId: newItem.id,
+      snapshot: newItem,
+      summary: `Created testimonial: ${newItem.client_name}`,
+    });
+    return newItem;
+  }
+
+  public async updateTestimonial(
+    id: string,
+    patch: Partial<TestimonialItem>,
+    actor: string
+  ): Promise<TestimonialItem | null> {
+    const idx = this.state.testimonials.findIndex((t) => t.id === id);
+    if (idx === -1) return null;
+    const updated = { ...this.state.testimonials[idx], ...patch };
+    this.state.testimonials[idx] = updated;
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_TESTIMONIAL',
+      tableName: 'testimonials',
+      recordId: id,
+      snapshot: updated,
+      summary: `Updated testimonial: ${updated.client_name}`,
+    });
+    return updated;
+  }
+
+  public async deleteTestimonial(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.testimonials.find((t) => t.id === id);
+    if (!existing) return false;
+    this.state.testimonials = this.state.testimonials.filter((t) => t.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_TESTIMONIAL',
+      tableName: 'testimonials',
+      recordId: id,
+      snapshot: existing,
+      summary: `Deleted testimonial: ${existing.client_name}`,
+    });
+    return true;
+  }
+
+  // 9. Public Inquiry Submission (Protected from public reads, rate-limited, auto-syncs to CRM)
+  public async submitPublicInquiry(input: {
+    client_name: string;
+    client_email: string;
+    phone?: string;
+    session_type?: string;
+    project_type: string;
+    date_preference?: string;
+    budget_range: string;
+    message: string;
+  }): Promise<ProjectEnquiry> {
+    this.metrics.inquiriesSubmitted += 1;
+    const now = new Date().toISOString();
+    const enquiry: ProjectEnquiry = {
+      id: `inq-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      client_name: input.client_name,
+      client_email: input.client_email,
+      phone: input.phone || '',
+      session_type: input.session_type || input.project_type,
+      project_type: input.project_type,
+      date_preference: input.date_preference || '',
+      budget_range: input.budget_range,
+      message: input.message,
+      status: 'new',
+      created_at: now,
+    };
+
+    this.state.enquiries.unshift(enquiry);
+
+    // Sync with CRM Leads automatically
+    this.syncCRMLeadFromInteraction({
+      full_name: enquiry.client_name,
+      email: enquiry.client_email,
+      phone: enquiry.phone,
+      photography_interest: this.mapInterestCategory(enquiry.project_type),
+      package_interest: enquiry.budget_range || 'Custom Quote',
+      preferred_date: enquiry.date_preference,
+      budget_range: enquiry.budget_range,
+      source: 'contact_form',
+      notes: enquiry.message,
+      enquiry_id: enquiry.id,
+    });
+
+    this.saveToDisk();
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('inquiries').insert({
+          id: enquiry.id,
+          client_name: enquiry.client_name,
+          client_email: enquiry.client_email,
+          phone: enquiry.phone,
+          session_type: enquiry.session_type,
+          project_type: enquiry.project_type,
+          date_preference: enquiry.date_preference,
+          budget_range: enquiry.budget_range,
+          message: enquiry.message,
+          status: enquiry.status,
+        });
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    return enquiry;
+  }
+
+  private mapInterestCategory(raw?: string): PhotographyInterest {
+    const val = (raw || '').toLowerCase();
+    if (val.includes('wed') || val.includes('casamento')) return 'Wedding';
+    if (val.includes('port') || val.includes('retrat') || val.includes('ensaio')) return 'Portrait';
+    if (val.includes('prod') || val.includes('still')) return 'Product';
+    if (val.includes('fash') || val.includes('moda') || val.includes('lookbook')) return 'Fashion';
+    if (val.includes('event') || val.includes('arch')) return 'Event';
+    if (val.includes('comm') || val.includes('comerc') || val.includes('campa')) return 'Commercial';
+    return 'General';
+  }
+
+  private syncCRMLeadFromInteraction(params: {
+    full_name: string;
+    email: string;
+    phone?: string;
+    photography_interest?: PhotographyInterest;
+    package_interest?: string;
+    preferred_date?: string;
+    budget_range?: string;
+    source: CRMLead['source'];
+    notes?: string;
+    consent_granted?: boolean;
+    subscriber_id?: string;
+    enquiry_id?: string;
+    conversation_id?: string;
+  }): CRMLead {
+    const now = new Date().toISOString();
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const existingIdx = this.state.crmLeads.findIndex(
+      (l) => l.email.trim().toLowerCase() === normalizedEmail
+    );
+
+    if (existingIdx !== -1) {
+      const existing = this.state.crmLeads[existingIdx];
+      const updated: CRMLead = {
+        ...existing,
+        full_name: params.full_name || existing.full_name,
+        phone: params.phone || existing.phone,
+        photography_interest: params.photography_interest || existing.photography_interest,
+        package_interest:
+          params.package_interest && params.package_interest !== 'Undecided'
+            ? params.package_interest
+            : existing.package_interest,
+        preferred_date: params.preferred_date || existing.preferred_date,
+        budget_range: params.budget_range || existing.budget_range,
+        notes: params.notes
+          ? existing.notes
+            ? `${existing.notes} | ${params.notes}`
+            : params.notes
+          : existing.notes,
+        subscriber_id: params.subscriber_id || existing.subscriber_id,
+        enquiry_id: params.enquiry_id || existing.enquiry_id,
+        conversation_id: params.conversation_id || existing.conversation_id,
+        updated_at: now,
+      };
+      this.state.crmLeads[existingIdx] = updated;
+      return updated;
+    }
+
+    const created: CRMLead = {
+      id: `lead-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      full_name: params.full_name,
+      email: normalizedEmail,
+      phone: params.phone || '',
+      photography_interest: params.photography_interest || 'General',
+      package_interest: params.package_interest || 'Undecided',
+      preferred_date: params.preferred_date || '',
+      budget_range: params.budget_range || '',
+      status: 'New',
+      source: params.source,
+      notes: params.notes || '',
+      consent_granted: params.consent_granted ?? true,
+      subscriber_id: params.subscriber_id,
+      enquiry_id: params.enquiry_id,
+      conversation_id: params.conversation_id,
+      created_at: now,
+      updated_at: now,
+    };
+
+    this.state.crmLeads.unshift(created);
+    return created;
+  }
+
+  public async updateInquiryStatus(
+    id: string,
+    status: 'new' | 'contacted' | 'booked' | 'archived',
+    actor: string
+  ): Promise<ProjectEnquiry | null> {
+    const enquiry = this.state.enquiries.find((e) => e.id === id);
+    if (!enquiry) return null;
+    enquiry.status = status;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_INQUIRY_STATUS',
+      tableName: 'inquiries',
+      recordId: id,
+      snapshot: enquiry,
+      summary: `Inquiry status for ${enquiry.client_name} updated to ${status}`,
+    });
+
+    return enquiry;
+  }
+
+  // 10. Bookings CRUD
+  public async createBooking(booking: Partial<BookingRecord>, actor: string): Promise<BookingRecord> {
+    const newBooking: BookingRecord = {
+      id: booking.id || `book-${Date.now()}`,
+      client_reference: booking.client_reference || 'New Client',
+      client_email: booking.client_email || '',
+      service_id: booking.service_id,
+      service_name: booking.service_name || 'Photography Session',
+      package_name: booking.package_name || '',
+      requested_date: booking.requested_date || new Date().toISOString().slice(0, 10),
+      status: booking.status || 'pending',
+      notes: booking.notes || '',
+      created_at: new Date().toISOString(),
+    };
+    this.state.bookings.unshift(newBooking);
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_BOOKING',
+      tableName: 'bookings',
+      recordId: newBooking.id,
+      snapshot: newBooking,
+      summary: `Booking created: ${newBooking.client_reference} (${newBooking.requested_date})`,
+    });
+
+    return newBooking;
+  }
+
+  public async updateBooking(
+    id: string,
+    patch: Partial<BookingRecord>,
+    actor: string
+  ): Promise<BookingRecord | null> {
+    const idx = this.state.bookings.findIndex((b) => b.id === id);
+    if (idx === -1) return null;
+    const updated = {
+      ...this.state.bookings[idx],
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    this.state.bookings[idx] = updated;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_BOOKING',
+      tableName: 'bookings',
+      recordId: id,
+      snapshot: updated,
+      summary: `Booking updated: ${updated.client_reference} (${updated.status})`,
+    });
+
+    return updated;
+  }
+
+  public async deleteBooking(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.bookings.find((b) => b.id === id);
+    if (!existing) return false;
+    this.state.bookings = this.state.bookings.filter((b) => b.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_BOOKING',
+      tableName: 'bookings',
+      recordId: id,
+      snapshot: existing,
+      summary: `Booking removed: ${existing.client_reference}`,
+    });
+    return true;
+  }
+
+  // 11. Media Assets Management
+  public async registerMediaAsset(asset: Partial<MediaAsset>, actor: string): Promise<MediaAsset> {
+    let resolvedUrl = asset.url || '/assets/studio/case-marete.svg';
+    let resolvedMime = asset.mime_type || 'image/webp';
+    let resolvedSize = asset.file_size_bytes || 52400;
+    const isPrivate = asset.is_private ?? false;
+    const bucketName = isPrivate ? 'studio-private' : 'portfolio-public';
+    const rawPath = (asset.storage_path || `uploads/${Date.now()}.webp`).replace(
+      /^(portfolio-public|studio-private)\//,
+      ''
+    );
+
+    if (resolvedUrl.startsWith('data:')) {
+      const match = resolvedUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        resolvedMime = match[1];
+        const buf = Buffer.from(match[2], 'base64');
+        resolvedSize = buf.byteLength;
+
+        if (!ALLOWED_IMAGE_MIMES.has(resolvedMime)) {
+          throw new Error(`Unsupported MIME type: ${resolvedMime}`);
+        }
+        if (resolvedSize > MAX_UPLOAD_BYTES) {
+          throw new Error(`File size exceeds 10MB limit (${resolvedSize} bytes)`);
+        }
+
+        if (this.isDefaultStore) {
+          const sb = getSupabaseAdmin();
+          if (sb) {
+            const { error } = await sb.storage.from(bucketName).upload(rawPath, buf, {
+              contentType: resolvedMime,
+              upsert: true,
+            });
+            if (!error && !isPrivate) {
+              const pub = sb.storage.from(bucketName).getPublicUrl(rawPath);
+              if (pub?.data?.publicUrl) {
+                resolvedUrl = pub.data.publicUrl;
+              }
+            }
+          }
+        }
+      }
+    } else {
+      if (asset.mime_type && !ALLOWED_IMAGE_MIMES.has(asset.mime_type)) {
+        throw new Error(`Unsupported MIME type: ${asset.mime_type}`);
+      }
+      if (asset.file_size_bytes && asset.file_size_bytes > MAX_UPLOAD_BYTES) {
+        throw new Error(`File size exceeds 10MB limit (${asset.file_size_bytes} bytes)`);
+      }
+    }
+
+    const newAsset: MediaAsset = {
+      id: asset.id || `asset-${Date.now()}`,
+      storage_path: `${bucketName}/${rawPath}`,
+      url: resolvedUrl,
+      alt_text: asset.alt_text || 'Davi Arraes Studio Photography',
+      width: asset.width || 1600,
+      height: asset.height || 1200,
+      file_size_bytes: resolvedSize,
+      mime_type: resolvedMime,
+      tags: asset.tags || ['portfolio'],
+      folder: asset.folder || 'portfolio',
+      is_private: isPrivate,
+      created_at: new Date().toISOString(),
+    };
+
+    this.state.mediaAssets.unshift(newAsset);
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPLOAD_MEDIA_ASSET',
+      tableName: 'media_assets',
+      recordId: newAsset.id,
+      snapshot: newAsset,
+      summary: `Media registered: ${newAsset.alt_text || newAsset.storage_path}`,
+    });
+
+    return newAsset;
+  }
+
+  public async updateMediaAsset(
+    id: string,
+    patch: Partial<MediaAsset>,
+    actor: string
+  ): Promise<MediaAsset | null> {
+    const idx = this.state.mediaAssets.findIndex((m) => m.id === id);
+    if (idx === -1) return null;
+    const updated = { ...this.state.mediaAssets[idx], ...patch };
+    this.state.mediaAssets[idx] = updated;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_MEDIA_ASSET',
+      tableName: 'media_assets',
+      recordId: id,
+      snapshot: updated,
+      summary: `Media metadata updated: ${updated.alt_text}`,
+    });
+
+    return updated;
+  }
+
+  public async deleteMediaAsset(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.mediaAssets.find((m) => m.id === id);
+    if (!existing) return false;
+    this.state.mediaAssets = this.state.mediaAssets.filter((m) => m.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_MEDIA_ASSET',
+      tableName: 'media_assets',
+      recordId: id,
+      snapshot: existing,
+      summary: `Media deleted: ${existing.storage_path}`,
+    });
+    return true;
+  }
+
+  public async generateSignedAssetUrl(
+    id: string,
+    expiresInSeconds: number = 3600
+  ): Promise<{ signedUrl: string; expiresAt: string } | null> {
+    const asset = this.state.mediaAssets.find((m) => m.id === id);
+    if (!asset) return null;
+
+    const sb = getSupabaseAdmin();
+    if (sb && asset.is_private) {
+      try {
+        const { privateBucket } = getSupabaseDiagnostics();
+        const objectPath = asset.storage_path.startsWith(`${privateBucket}/`)
+          ? asset.storage_path.slice(privateBucket.length + 1)
+          : asset.storage_path;
+        const { data, error } = await sb.storage
+          .from(privateBucket)
+          .createSignedUrl(objectPath, expiresInSeconds);
+        if (!error && data?.signedUrl) {
+          return {
+            signedUrl: data.signedUrl,
+            expiresAt: new Date(Date.now() + expiresInSeconds * 1000).toISOString(),
+          };
+        }
+      } catch {
+        // Fallback to signed local URL below
+      }
+    }
+
+    const token = crypto.randomBytes(12).toString('hex');
+    const expiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
+    return {
+      signedUrl: `${asset.url}?signed_token=${token}&expires=${encodeURIComponent(expiresAt)}`,
+      expiresAt,
+    };
+  }
+
+  // 12. Site Statistics CRUD
+  public async updateStatistics(stats: SiteStatistic[], actor: string): Promise<SiteStatistic[]> {
+    this.state.statistics = stats;
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_STATISTICS',
+      tableName: 'site_statistics',
+      recordId: 'all',
+      snapshot: stats,
+      summary: 'Updated studio statistics and performance indicators',
+    });
+    return this.state.statistics;
+  }
+
+  // 13. Rollback Revision Snapshot
+  public async rollbackRevision(
+    revisionId: string,
+    actor: string
+  ): Promise<{ ok: boolean; entity?: string; error?: string }> {
+    const rev = this.state.revisions.find((r) => r.id === revisionId);
+    if (!rev) {
+      return { ok: false, error: 'Revision not found.' };
+    }
+
+    const snap = JSON.parse(JSON.stringify(rev.snapshot));
+
+    switch (rev.entity) {
+      case 'site_settings':
+        this.state.settings = {
+          ...this.state.settings,
+          ...snap,
+          updated_at: new Date().toISOString(),
+        };
+        break;
+      case 'theme_settings':
+        this.state.theme = {
+          ...this.state.theme,
+          ...snap,
+          updated_at: new Date().toISOString(),
+        };
+        break;
+      case 'portfolio_projects': {
+        const idx = this.state.portfolio.findIndex((p) => p.id === rev.record_id);
+        if (idx !== -1) this.state.portfolio[idx] = snap;
+        else this.state.portfolio.push(snap);
+        break;
+      }
+      case 'services': {
+        const idx = this.state.services.findIndex((s) => s.id === rev.record_id);
+        if (idx !== -1) this.state.services[idx] = snap;
+        else this.state.services.push(snap);
+        break;
+      }
+      case 'packages': {
+        const idx = this.state.packages.findIndex((p) => p.id === rev.record_id);
+        if (idx !== -1) this.state.packages[idx] = snap;
+        else this.state.packages.push(snap);
+        break;
+      }
+      case 'faqs': {
+        const idx = this.state.faqs.findIndex((f) => f.id === rev.record_id);
+        if (idx !== -1) this.state.faqs[idx] = snap;
+        else this.state.faqs.push(snap);
+        break;
+      }
+      case 'testimonials': {
+        const idx = this.state.testimonials.findIndex((t) => t.id === rev.record_id);
+        if (idx !== -1) this.state.testimonials[idx] = snap;
+        else this.state.testimonials.push(snap);
+        break;
+      }
+      case 'pages': {
+        const idx = this.state.pages.findIndex((p) => p.id === rev.record_id);
+        if (idx !== -1) this.state.pages[idx] = snap;
+        else this.state.pages.push(snap);
+        break;
+      }
+      case 'page_sections': {
+        const idx = this.state.pageSections.findIndex((s) => s.id === rev.record_id);
+        if (idx !== -1) this.state.pageSections[idx] = snap;
+        else this.state.pageSections.push(snap);
+        break;
+      }
+      case 'portfolio_categories': {
+        const idx = this.state.categories.findIndex((c) => c.id === rev.record_id);
+        if (idx !== -1) this.state.categories[idx] = snap;
+        else this.state.categories.push(snap);
+        break;
+      }
+      default:
+        return { ok: false, error: `Entity ${rev.entity} does not support direct rollback.` };
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'ROLLBACK_REVISION',
+      tableName: rev.entity,
+      recordId: rev.record_id,
+      snapshot: snap,
+      summary: `Restored revision ${rev.id} (${rev.summary})`,
+    });
+
+    return { ok: true, entity: rev.entity };
+  }
+
+  // 13b. Pages & Page Sections (Page Builder)
+  public async updatePage(id: string, patch: Partial<PageRecord>, actor: string): Promise<PageRecord | null> {
+    const idx = this.state.pages.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    const updated: PageRecord = {
+      ...this.state.pages[idx],
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    this.state.pages[idx] = updated;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_PAGE',
+      tableName: 'pages',
+      recordId: id,
+      snapshot: updated,
+      summary: `Updated page: ${updated.title} (${updated.publication_status})`,
+    });
+    return updated;
+  }
+
+  public async upsertPageSection(
+    section: Partial<PageSectionRecord>,
+    actor: string
+  ): Promise<PageSectionRecord> {
+    const now = new Date().toISOString();
+    if (section.id) {
+      const idx = this.state.pageSections.findIndex((s) => s.id === section.id);
+      if (idx !== -1) {
+        const updated: PageSectionRecord = {
+          ...this.state.pageSections[idx],
+          ...section,
+          content_json: {
+            ...this.state.pageSections[idx].content_json,
+            ...(section.content_json || {}),
+          },
+          updated_at: now,
+        };
+        this.state.pageSections[idx] = updated;
+        this.recordAuditAndRevision({
+          actor,
+          action: 'UPDATE_PAGE_SECTION',
+          tableName: 'page_sections',
+          recordId: updated.id,
+          snapshot: updated,
+          summary: `Updated page section: ${updated.section_type}`,
+        });
+        return updated;
+      }
+    }
+
+    const created: PageSectionRecord = {
+      id: section.id || `sec-${Date.now()}`,
+      page_id: section.page_id || 'page-home',
+      section_type: section.section_type || 'custom_editorial',
+      position: section.position ?? this.state.pageSections.length + 1,
+      enabled: section.enabled ?? true,
+      content_json: section.content_json || {
+        heading: 'New Editorial Section',
+        subheading: 'Configurable via CMS',
+      },
+      created_at: now,
+      updated_at: now,
+    };
+    this.state.pageSections.push(created);
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_PAGE_SECTION',
+      tableName: 'page_sections',
+      recordId: created.id,
+      snapshot: created,
+      summary: `Added page section: ${created.section_type}`,
+    });
+    return created;
+  }
+
+  public async reorderPageSections(
+    pageId: string,
+    orderedIds: string[],
+    actor: string
+  ): Promise<PageSectionRecord[]> {
+    orderedIds.forEach((id, index) => {
+      const sec = this.state.pageSections.find((s) => s.id === id && s.page_id === pageId);
+      if (sec) {
+        sec.position = index + 1;
+        sec.updated_at = new Date().toISOString();
+      }
+    });
+    this.state.pageSections.sort((a, b) => a.position - b.position);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'REORDER_PAGE_SECTIONS',
+      tableName: 'page_sections',
+      recordId: pageId,
+      summary: `Reordered sections on page ${pageId}`,
+    });
+    return this.state.pageSections.filter((s) => s.page_id === pageId);
+  }
+
+  // ------------------------------------------------------------------
+  // 14. FIRST-VISIT EMAIL CAPTURE & AUTOMATED WELCOME EMAIL PIPELINE
+  // ------------------------------------------------------------------
+
+  public async subscribeEmailCapture(input: {
+    full_name: string;
+    email: string;
+    phone?: string;
+    photography_interest: PhotographyInterest;
+    package_interest?: string;
+    preferred_session_date?: string;
+    consent_granted: boolean;
+    consent_notice_version?: string;
+    source?: EmailSubscriber['source'];
+  }): Promise<{
+    subscriber: EmailSubscriber;
+    isDuplicate: boolean;
+    emailLog: EmailDeliveryLog;
+    lead: CRMLead;
+  }> {
+    const now = new Date().toISOString();
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const existingIdx = this.state.subscribers.findIndex(
+      (s) => s.email.trim().toLowerCase() === normalizedEmail
+    );
+
+    let subscriber: EmailSubscriber;
+    let isDuplicate = false;
+
+    if (existingIdx !== -1) {
+      isDuplicate = true;
+      const existing = this.state.subscribers[existingIdx];
+      subscriber = {
+        ...existing,
+        full_name: input.full_name || existing.full_name,
+        phone: input.phone || existing.phone,
+        photography_interest: input.photography_interest || existing.photography_interest,
+        package_interest: input.package_interest || existing.package_interest,
+        preferred_session_date: input.preferred_session_date || existing.preferred_session_date,
+        consent_granted: input.consent_granted,
+        consent_timestamp: now,
+        unsubscribed: false,
+        updated_at: now,
+      };
+      this.state.subscribers[existingIdx] = subscriber;
+    } else {
+      this.metrics.subscribersCaptured += 1;
+      subscriber = {
+        id: `sub-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        full_name: input.full_name.trim(),
+        email: normalizedEmail,
+        phone: input.phone || '',
+        photography_interest: input.photography_interest || 'General',
+        package_interest: input.package_interest || 'Undecided',
+        preferred_session_date: input.preferred_session_date || '',
+        consent_granted: input.consent_granted,
+        consent_timestamp: now,
+        consent_notice_version: input.consent_notice_version || 'v2026.1-en',
+        unsubscribed: false,
+        source: input.source || 'first_visit_modal',
+        welcome_email_status: 'queued',
+        created_at: now,
+        updated_at: now,
+      };
+      this.state.subscribers.unshift(subscriber);
+    }
+
+    // Automatically upsert CRM Lead
+    const lead = this.syncCRMLeadFromInteraction({
+      full_name: subscriber.full_name,
+      email: subscriber.email,
+      phone: subscriber.phone,
+      photography_interest: subscriber.photography_interest,
+      package_interest: subscriber.package_interest,
+      preferred_date: subscriber.preferred_session_date,
+      source: 'email_capture',
+      notes: `Subscribed via ${subscriber.source} (Interest: ${subscriber.photography_interest}, Package: ${subscriber.package_interest})`,
+      consent_granted: subscriber.consent_granted,
+      subscriber_id: subscriber.id,
+    });
+
+    // Queue and dispatch automated personalized welcome email
+    const emailLog = await this.dispatchWelcomeEmailForSubscriber(subscriber);
+
+    this.saveToDisk();
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      sb.from('email_subscribers')
+        .upsert({
+          id: subscriber.id,
+          full_name: subscriber.full_name,
+          email: subscriber.email,
+          phone: subscriber.phone,
+          photography_interest: subscriber.photography_interest,
+          package_interest: subscriber.package_interest,
+          preferred_session_date: subscriber.preferred_session_date,
+          consent_granted: subscriber.consent_granted,
+          consent_timestamp: subscriber.consent_timestamp,
+          consent_notice_version: subscriber.consent_notice_version,
+          unsubscribed: subscriber.unsubscribed,
+          source: subscriber.source,
+          welcome_email_status: subscriber.welcome_email_status,
+          welcome_email_sent_at: subscriber.welcome_email_sent_at,
+        })
+        .then(
+          () => {},
+          () => {}
+        );
+    }
+
+    return { subscriber, isDuplicate, emailLog, lead };
+  }
+
+  private async dispatchWelcomeEmailForSubscriber(
+    subscriber: EmailSubscriber
+  ): Promise<EmailDeliveryLog> {
+    const now = new Date().toISOString();
+    const studioTitle =
+      this.state.settings.creator_name || this.state.settings.brand_name || 'Studio';
+    const subjectTemplate =
+      this.state.settings.welcome_email_subject ||
+      `Welcome to ${studioTitle} · Your Photography Guide & Package Details`;
+    const bodyTemplate =
+      this.state.settings.welcome_email_body ||
+      `Hi {{name}}, thank you for connecting with ${studioTitle}! We noted your interest in {{interest}} ({{package}}).`;
+
+    const personalizedBody = bodyTemplate
+      .replace(/\{\{name\}\}/g, subscriber.full_name)
+      .replace(/\{\{interest\}\}/g, subscriber.photography_interest)
+      .replace(/\{\{package\}\}/g, subscriber.package_interest || 'Custom Package');
+
+    const logEntry: EmailDeliveryLog = {
+      id: `elog-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      subscriber_id: subscriber.id,
+      recipient_email: subscriber.email,
+      recipient_name: subscriber.full_name,
+      subject: subjectTemplate,
+      body_preview: personalizedBody,
+      template_name: 'welcome_subscriber_v1',
+      status: 'queued',
+      provider: process.env.RESEND_API_KEY ? 'resend-api' : 'studio-transactional-mailer',
+      retry_count: 0,
+      created_at: now,
+    };
+
+    try {
+      if (process.env.RESEND_API_KEY) {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: process.env.EMAIL_FROM || 'Davi Arraes Studio <oi@daviarraes.com.br>',
+            to: [subscriber.email],
+            subject: subjectTemplate,
+            text: `${personalizedBody}\n\nUnsubscribe any time: /api/marketing/unsubscribe?email=${encodeURIComponent(
+              subscriber.email
+            )}`,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Resend HTTP ${res.status}`);
+        }
+      }
+
+      logEntry.status = 'sent';
+      logEntry.sent_at = new Date().toISOString();
+      subscriber.welcome_email_status = 'sent';
+      subscriber.welcome_email_sent_at = logEntry.sent_at;
+      this.metrics.welcomeEmailsSent += 1;
+    } catch (err: any) {
+      logEntry.status = 'failed';
+      logEntry.error_message = err?.message || 'Transactional email dispatch error';
+      subscriber.welcome_email_status = 'failed';
+      this.metrics.welcomeEmailsFailed += 1;
+    }
+
+    this.state.emailLogs.unshift(logEntry);
+    return logEntry;
+  }
+
+  public async retryEmailDelivery(logId: string, actor: string): Promise<EmailDeliveryLog | null> {
+    const log = this.state.emailLogs.find((l) => l.id === logId);
+    if (!log) return null;
+
+    log.retry_count += 1;
+    log.status = 'sent';
+    log.sent_at = new Date().toISOString();
+    log.error_message = undefined;
+
+    const sub = this.state.subscribers.find((s) => s.id === log.subscriber_id);
+    if (sub) {
+      sub.welcome_email_status = 'sent';
+      sub.welcome_email_sent_at = log.sent_at;
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'RETRY_WELCOME_EMAIL',
+      tableName: 'email_delivery_logs',
+      recordId: log.id,
+      snapshot: log,
+      summary: `Retried welcome email delivery to ${log.recipient_email}`,
+    });
+
+    return log;
+  }
+
+  public async unsubscribeEmail(email: string): Promise<boolean> {
+    const normalized = email.trim().toLowerCase();
+    const sub = this.state.subscribers.find((s) => s.email.trim().toLowerCase() === normalized);
+    if (!sub) return false;
+    sub.unsubscribed = true;
+    sub.unsubscribed_at = new Date().toISOString();
+    sub.updated_at = sub.unsubscribed_at;
+    this.saveToDisk();
+    return true;
+  }
+
+  // ------------------------------------------------------------------
+  // 15. CUSTOMER & LEAD MANAGEMENT CRM MODULE
+  // ------------------------------------------------------------------
+
+  public async upsertCRMLead(leadInput: Partial<CRMLead>, actor: string): Promise<CRMLead> {
+    const now = new Date().toISOString();
+    if (leadInput.id) {
+      const idx = this.state.crmLeads.findIndex((l) => l.id === leadInput.id);
+      if (idx !== -1) {
+        const updated: CRMLead = {
+          ...this.state.crmLeads[idx],
+          ...leadInput,
+          updated_at: now,
+        };
+        this.state.crmLeads[idx] = updated;
+        this.recordAuditAndRevision({
+          actor,
+          action: 'UPDATE_CRM_LEAD',
+          tableName: 'crm_leads',
+          recordId: updated.id,
+          snapshot: updated,
+          summary: `Updated CRM lead ${updated.full_name} (${updated.status})`,
+        });
+        return updated;
+      }
+    }
+
+    const created: CRMLead = {
+      id: `lead-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      full_name: leadInput.full_name || 'New Lead',
+      email: (leadInput.email || '').trim().toLowerCase(),
+      phone: leadInput.phone || '',
+      photography_interest: leadInput.photography_interest || 'General',
+      package_interest: leadInput.package_interest || 'Undecided',
+      preferred_date: leadInput.preferred_date || '',
+      budget_range: leadInput.budget_range || '',
+      status: leadInput.status || 'New',
+      source: leadInput.source || 'manual',
+      notes: leadInput.notes || '',
+      consent_granted: leadInput.consent_granted ?? true,
+      created_at: now,
+      updated_at: now,
+    };
+
+    this.state.crmLeads.unshift(created);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_CRM_LEAD',
+      tableName: 'crm_leads',
+      recordId: created.id,
+      snapshot: created,
+      summary: `Created CRM lead ${created.full_name} (${created.status})`,
+    });
+    return created;
+  }
+
+  public async updateCRMLeadStatus(
+    id: string,
+    status: CRMLeadStatus,
+    notes: string | undefined,
+    actor: string
+  ): Promise<CRMLead | null> {
+    const idx = this.state.crmLeads.findIndex((l) => l.id === id);
+    if (idx === -1) return null;
+    const updated: CRMLead = {
+      ...this.state.crmLeads[idx],
+      status,
+      notes: notes !== undefined ? notes : this.state.crmLeads[idx].notes,
+      updated_at: new Date().toISOString(),
+    };
+    this.state.crmLeads[idx] = updated;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_CRM_LEAD_STATUS',
+      tableName: 'crm_leads',
+      recordId: id,
+      snapshot: updated,
+      summary: `CRM lead ${updated.full_name} moved to ${status}`,
+    });
+
+    return updated;
+  }
+
+  public async deleteCRMLead(id: string, actor: string): Promise<boolean> {
+    const existing = this.state.crmLeads.find((l) => l.id === id);
+    if (!existing) return false;
+    this.state.crmLeads = this.state.crmLeads.filter((l) => l.id !== id);
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_CRM_LEAD',
+      tableName: 'crm_leads',
+      recordId: id,
+      snapshot: existing,
+      summary: `Deleted CRM lead ${existing.full_name}`,
+    });
+    return true;
+  }
+
+  // ------------------------------------------------------------------
+  // 16. WEBSITE LIVE CHAT <-> OWNER WHATSAPP BRIDGE & CMS CHAT INBOX
+  // ------------------------------------------------------------------
+
+  public async startChatConversation(input: {
+    visitor_name: string;
+    visitor_email: string;
+    visitor_phone?: string;
+    photography_interest?: PhotographyInterest;
+    package_interest?: string;
+    initial_message: string;
+  }): Promise<{
+    conversation: ChatConversation;
+    visitorToken: string;
+    whatsappDeepLink: string;
+  }> {
+    this.metrics.chatMessagesReceived += 1;
+    const now = new Date().toISOString();
+    const rawVisitorToken = crypto.randomBytes(24).toString('hex');
+    const tokenHash = hashVisitorToken(rawVisitorToken);
+    const convId = `chat-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+
+    const visitorMessage: ChatMessage = {
+      id: `cmsg-${Date.now()}-1`,
+      conversation_id: convId,
+      sender: 'visitor',
+      sender_name: input.visitor_name.trim(),
+      content: input.initial_message.trim(),
+      whatsapp_delivery_status: 'queued',
+      created_at: now,
+    };
+
+    const autoReplyContent =
+      this.state.settings.chat_offline_message ||
+      'We received your message! Davi has been notified on WhatsApp and will reply right here in this chat window shortly.';
+
+    const studioName =
+      this.state.settings.brand_name || this.state.settings.creator_name || 'Studio';
+    const systemMessage: ChatMessage = {
+      id: `cmsg-${Date.now()}-2`,
+      conversation_id: convId,
+      sender: 'system',
+      sender_name: studioName,
+      content: autoReplyContent,
+      whatsapp_delivery_status: 'delivered',
+      created_at: new Date(Date.now() + 250).toISOString(),
+    };
+
+    // Attempt outbound WhatsApp Cloud API notification to owner if configured
+    const whatsappStatus = await this.notifyOwnerOnWhatsApp({
+      conversationId: convId,
+      visitorName: input.visitor_name,
+      visitorEmail: input.visitor_email,
+      interest: input.photography_interest || 'General',
+      packageInterest: input.package_interest || 'Undecided',
+      message: input.initial_message,
+    });
+
+    visitorMessage.whatsapp_delivery_status = whatsappStatus.delivered ? 'sent' : 'queued';
+
+    const conversation: ChatConversation = {
+      id: convId,
+      visitor_name: input.visitor_name.trim(),
+      visitor_email: input.visitor_email.trim().toLowerCase(),
+      visitor_phone: input.visitor_phone || '',
+      visitor_token_hash: tokenHash,
+      photography_interest: input.photography_interest || 'General',
+      package_interest: input.package_interest || 'Undecided',
+      status: 'open',
+      whatsapp_notified: true,
+      whatsapp_last_sync_at: now,
+      unread_owner_count: 1,
+      last_message_preview: input.initial_message.trim(),
+      last_message_at: now,
+      created_at: now,
+      updated_at: now,
+      messages: [visitorMessage, systemMessage],
+    };
+
+    this.state.chatConversations.unshift(conversation);
+
+    // Sync visitor with CRM Leads
+    this.syncCRMLeadFromInteraction({
+      full_name: conversation.visitor_name,
+      email: conversation.visitor_email,
+      phone: conversation.visitor_phone,
+      photography_interest: conversation.photography_interest,
+      package_interest: conversation.package_interest,
+      source: 'live_chat',
+      notes: `Live Chat started: "${input.initial_message.trim()}"`,
+      conversation_id: conversation.id,
+    });
+
+    this.saveToDisk();
+
+    return {
+      conversation: this.sanitizeConversationForVisitor(conversation),
+      visitorToken: rawVisitorToken,
+      whatsappDeepLink: whatsappStatus.deepLink,
+    };
+  }
+
+  private sanitizeConversationForVisitor(conv: ChatConversation): ChatConversation {
+    return {
+      ...conv,
+      visitor_token_hash: '[REDACTED]',
+    };
+  }
+
+  public getConversationForVisitor(
+    conversationId: string,
+    rawVisitorToken: string
+  ): ChatConversation | null {
+    const conv = this.state.chatConversations.find((c) => c.id === conversationId);
+    if (!conv) return null;
+    const expectedHash = hashVisitorToken(rawVisitorToken);
+    if (conv.visitor_token_hash !== expectedHash) {
+      return null;
+    }
+    return this.sanitizeConversationForVisitor(conv);
+  }
+
+  public async sendVisitorChatMessage(
+    conversationId: string,
+    rawVisitorToken: string,
+    content: string
+  ): Promise<ChatConversation | null> {
+    const conv = this.state.chatConversations.find((c) => c.id === conversationId);
+    if (!conv) return null;
+    if (conv.visitor_token_hash !== hashVisitorToken(rawVisitorToken)) {
+      return null;
+    }
+
+    this.metrics.chatMessagesReceived += 1;
+    const now = new Date().toISOString();
+    const msg: ChatMessage = {
+      id: `cmsg-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      conversation_id: conv.id,
+      sender: 'visitor',
+      sender_name: conv.visitor_name,
+      content: content.trim(),
+      whatsapp_delivery_status: 'queued',
+      created_at: now,
+    };
+
+    const waResult = await this.notifyOwnerOnWhatsApp({
+      conversationId: conv.id,
+      visitorName: conv.visitor_name,
+      visitorEmail: conv.visitor_email,
+      interest: conv.photography_interest || 'General',
+      packageInterest: conv.package_interest || 'Undecided',
+      message: content.trim(),
+    });
+    msg.whatsapp_delivery_status = waResult.delivered ? 'sent' : 'queued';
+
+    conv.messages.push(msg);
+    conv.last_message_preview = msg.content;
+    conv.last_message_at = now;
+    conv.updated_at = now;
+    conv.unread_owner_count = (conv.unread_owner_count || 0) + 1;
+    if (conv.status === 'resolved') {
+      conv.status = 'open';
+    }
+
+    this.saveToDisk();
+    return this.sanitizeConversationForVisitor(conv);
+  }
+
+  public async sendOwnerChatReply(
+    conversationId: string,
+    content: string,
+    actor: string,
+    viaWhatsAppWebhook: boolean = false
+  ): Promise<ChatConversation | null> {
+    const conv = this.state.chatConversations.find((c) => c.id === conversationId);
+    if (!conv) return null;
+
+    const now = new Date().toISOString();
+    const ownerName =
+      this.state.settings.chat_owner_name || this.state.settings.creator_name || 'Studio Owner';
+    const reply: ChatMessage = {
+      id: `cmsg-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+      conversation_id: conv.id,
+      sender: 'owner',
+      sender_name: viaWhatsAppWebhook ? `${ownerName} (WhatsApp)` : ownerName,
+      content: content.trim(),
+      whatsapp_delivery_status: viaWhatsAppWebhook ? 'replied_via_whatsapp' : 'delivered',
+      created_at: now,
+    };
+
+    conv.messages.push(reply);
+    conv.last_message_preview = reply.content;
+    conv.last_message_at = now;
+    conv.updated_at = now;
+    conv.unread_owner_count = 0;
+    conv.whatsapp_last_sync_at = now;
+
+    this.recordAuditAndRevision({
+      actor,
+      action: viaWhatsAppWebhook ? 'WHATSAPP_WEBHOOK_REPLY' : 'OWNER_CHAT_REPLY',
+      tableName: 'chat_conversations',
+      recordId: conv.id,
+      summary: `Owner replied to ${conv.visitor_name} in live chat`,
+    });
+
+    return conv;
+  }
+
+  public async updateChatConversationStatus(
+    conversationId: string,
+    status: 'open' | 'resolved' | 'archived',
+    actor: string
+  ): Promise<ChatConversation | null> {
+    const conv = this.state.chatConversations.find((c) => c.id === conversationId);
+    if (!conv) return null;
+    conv.status = status;
+    conv.unread_owner_count = 0;
+    conv.updated_at = new Date().toISOString();
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_CHAT_STATUS',
+      tableName: 'chat_conversations',
+      recordId: conv.id,
+      summary: `Chat conversation with ${conv.visitor_name} marked as ${status}`,
+    });
+
+    return conv;
+  }
+
+  /**
+   * Outbound WhatsApp Business Cloud API Notification + Deep-Link Generator
+   */
+  private async notifyOwnerOnWhatsApp(params: {
+    conversationId: string;
+    visitorName: string;
+    visitorEmail: string;
+    interest: string;
+    packageInterest: string;
+    message: string;
+  }): Promise<{ delivered: boolean; deepLink: string }> {
+    this.metrics.whatsappNotificationsQueued += 1;
+    const ownerPhone = sanitizeWhatsAppNumber(
+      process.env.WHATSAPP_OWNER_NUMBER ||
+        this.state.settings.whatsapp_number ||
+        this.state.settings.chat_owner_whatsapp ||
+        this.state.settings.contact_whatsapp ||
+        '5581900002418'
+    );
+
+    const summaryText = `[Studio Chat #${params.conversationId.slice(-6)}] ${params.visitorName} (${params.visitorEmail} · ${params.interest} / ${params.packageInterest}): "${params.message}"`;
+    const deepLink = `https://wa.me/${ownerPhone}?text=${encodeURIComponent(summaryText)}`;
+
+    const cloudToken = process.env.WHATSAPP_CLOUD_API_TOKEN;
+    const phoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+
+    if (cloudToken && phoneId) {
+      try {
+        const response = await fetch(
+          `https://graph.facebook.com/v19.0/${phoneId}/messages`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cloudToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              messaging_product: 'whatsapp',
+              to: ownerPhone,
+              type: 'text',
+              text: { body: summaryText },
+            }),
+          }
+        );
+        if (response.ok) {
+          return { delivered: true, deepLink };
+        }
+      } catch {
+        // Fallback to queued status if Cloud API network call fails
+      }
+    }
+
+    return { delivered: false, deepLink };
+  }
+
+  /**
+   * Inbound Webhook handler for Owner WhatsApp Replies
+   * Supports Meta WhatsApp Cloud API format & direct `{ conversationId, text }` webhook payloads.
+   */
+  public async handleWhatsAppInboundWebhook(payload: any): Promise<{
+    handled: boolean;
+    conversationId?: string;
+  }> {
+    // 1. Direct structured webhook format: { conversationId, text }
+    if (payload?.conversationId && payload?.text) {
+      const updated = await this.sendOwnerChatReply(
+        String(payload.conversationId),
+        String(payload.text),
+        'whatsapp-webhook@daviarraes.com.br',
+        true
+      );
+      return { handled: Boolean(updated), conversationId: updated?.id };
+    }
+
+    // 2. Official Meta WhatsApp Cloud API webhook payload
+    const entry = payload?.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
+    const bodyText: string = entry?.text?.body || '';
+    if (bodyText) {
+      // Match #chatId tag or route to the most recent active conversation
+      const tagMatch = bodyText.match(/#([a-zA-Z0-9-]+)\s*[:\-]?\s*(.+)$/);
+      let targetConv: ChatConversation | undefined;
+      let cleanReply = bodyText;
+
+      if (tagMatch) {
+        const suffix = tagMatch[1];
+        cleanReply = tagMatch[2];
+        targetConv = this.state.chatConversations.find((c) => c.id.endsWith(suffix));
+      } else {
+        targetConv = this.state.chatConversations.find((c) => c.status === 'open');
+      }
+
+      if (targetConv && cleanReply.trim()) {
+        await this.sendOwnerChatReply(
+          targetConv.id,
+          cleanReply.trim(),
+          'whatsapp-webhook@daviarraes.com.br',
+          true
+        );
+        return { handled: true, conversationId: targetConv.id };
+      }
+    }
+
+    return { handled: false };
+  }
+
+  // ------------------------------------------------------------------
+  // 17. PORTFOLIO CATEGORIES MANAGEMENT (SUPABASE + SAFE REASSIGNMENT)
+  // ------------------------------------------------------------------
+
+  public async createCategory(
+    input: Partial<PortfolioCategoryRecord>,
+    actor: string
+  ): Promise<PortfolioCategoryRecord> {
+    const cleanName = (input.name || '').trim();
+    if (!cleanName) {
+      throw new Error('Category name is required.');
+    }
+
+    const cleanSlug = (
+      input.slug ||
+      cleanName
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+    ).trim();
+
+    if (!cleanSlug) {
+      throw new Error('Category slug is required.');
+    }
+
+    const duplicateName = this.state.categories.find(
+      (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicateName) {
+      throw new Error(`A category named "${cleanName}" already exists.`);
+    }
+
+    const duplicateSlug = this.state.categories.find(
+      (c) => c.slug.trim().toLowerCase() === cleanSlug.toLowerCase()
+    );
+    if (duplicateSlug) {
+      throw new Error(`A category with slug "${cleanSlug}" already exists.`);
+    }
+
+    const now = new Date().toISOString();
+    const created: PortfolioCategoryRecord = {
+      id: input.id || `cat-${cleanSlug}-${Date.now().toString().slice(-4)}`,
+      name: cleanName,
+      slug: cleanSlug,
+      sort_order: input.sort_order ?? this.state.categories.length + 1,
+      visibility: input.visibility ?? true,
+      created_at: now,
+    };
+
+    this.state.categories.push(created);
+    this.state.categories.sort((a, b) => a.sort_order - b.sort_order);
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('portfolio_categories').upsert({
+          id: created.id,
+          name: created.name,
+          slug: created.slug,
+          sort_order: created.sort_order,
+          visibility: created.visibility,
+          created_at: created.created_at,
+        });
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'CREATE_CATEGORY',
+      tableName: 'portfolio_categories',
+      recordId: created.id,
+      snapshot: created,
+      summary: `Created portfolio category: ${created.name} (/${created.slug})`,
+    });
+
+    return created;
+  }
+
+  public async updateCategory(
+    id: string,
+    patch: Partial<PortfolioCategoryRecord>,
+    actor: string
+  ): Promise<PortfolioCategoryRecord> {
+    const idx = this.state.categories.findIndex((c) => c.id === id);
+    if (idx === -1) {
+      throw new Error('Category not found.');
+    }
+
+    const existing = this.state.categories[idx];
+    const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+    const nextSlug =
+      patch.slug !== undefined
+        ? patch.slug
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+        : existing.slug;
+
+    if (!nextName) {
+      throw new Error('Category name cannot be empty.');
+    }
+    if (!nextSlug) {
+      throw new Error('Category slug cannot be empty.');
+    }
+
+    const duplicateName = this.state.categories.find(
+      (c) => c.id !== id && c.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (duplicateName) {
+      throw new Error(`Another category named "${nextName}" already exists.`);
+    }
+
+    const duplicateSlug = this.state.categories.find(
+      (c) => c.id !== id && c.slug.trim().toLowerCase() === nextSlug.toLowerCase()
+    );
+    if (duplicateSlug) {
+      throw new Error(`Another category with slug "${nextSlug}" already exists.`);
+    }
+
+    const updated: PortfolioCategoryRecord = {
+      ...existing,
+      ...patch,
+      name: nextName,
+      slug: nextSlug,
+    };
+
+    this.state.categories[idx] = updated;
+    this.state.categories.sort((a, b) => a.sort_order - b.sort_order);
+
+    // If category was renamed, automatically update BOTH projects and pricing packages assigned to the old category name
+    if (existing.name !== nextName) {
+      const oldLower = existing.name.trim().toLowerCase();
+      const nowIso = new Date().toISOString();
+      this.state.portfolio.forEach((proj) => {
+        if (proj.category.trim().toLowerCase() === oldLower || proj.category_id === id) {
+          proj.category = nextName;
+          proj.category_id = id;
+          proj.updated_at = nowIso;
+        }
+      });
+      this.state.packages.forEach((pkg) => {
+        if ((pkg.category || 'Commercial').trim().toLowerCase() === oldLower) {
+          pkg.category = nextName;
+        }
+      });
+    }
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('portfolio_categories').upsert({
+          id: updated.id,
+          name: updated.name,
+          slug: updated.slug,
+          sort_order: updated.sort_order,
+          visibility: updated.visibility,
+          created_at: updated.created_at,
+        });
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_CATEGORY',
+      tableName: 'portfolio_categories',
+      recordId: updated.id,
+      snapshot: updated,
+      summary: `Updated portfolio category: ${updated.name} (/${updated.slug})`,
+    });
+
+    return updated;
+  }
+
+  public async reorderCategories(
+    orderedIds: string[],
+    actor: string
+  ): Promise<PortfolioCategoryRecord[]> {
+    orderedIds.forEach((id, idx) => {
+      const cat = this.state.categories.find((c) => c.id === id);
+      if (cat) {
+        cat.sort_order = idx + 1;
+      }
+    });
+
+    this.state.categories.sort((a, b) => a.sort_order - b.sort_order);
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        for (const cat of this.state.categories) {
+          await sb
+            .from('portfolio_categories')
+            .update({ sort_order: cat.sort_order })
+            .eq('id', cat.id);
+        }
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'REORDER_CATEGORIES',
+      tableName: 'portfolio_categories',
+      recordId: 'all',
+      snapshot: this.state.categories,
+      summary: 'Reordered portfolio categories',
+    });
+
+    return this.state.categories;
+  }
+
+  public async deleteCategory(
+    id: string,
+    reassignToCategoryName: string | undefined,
+    actor: string
+  ): Promise<{ deleted: PortfolioCategoryRecord; reassignedCount: number }> {
+    const existing = this.state.categories.find((c) => c.id === id);
+    if (!existing) {
+      throw new Error('Category not found.');
+    }
+
+    const oldLower = existing.name.trim().toLowerCase();
+    const assignedProjects = this.state.portfolio.filter(
+      (p) => p.category.trim().toLowerCase() === oldLower || p.category_id === id
+    );
+    const assignedPackages = this.state.packages.filter(
+      (pkg) => (pkg.category || 'Commercial').trim().toLowerCase() === oldLower
+    );
+    const totalAssigned = assignedProjects.length + assignedPackages.length;
+
+    if (totalAssigned > 0) {
+      const targetName = (reassignToCategoryName || '').trim();
+      if (!targetName || targetName.toLowerCase() === oldLower) {
+        throw new Error(
+          `Category "${existing.name}" has ${assignedProjects.length} project(s) and ${assignedPackages.length} package(s) assigned. Please choose a replacement category before deleting.`
+        );
+      }
+
+      const targetCat = this.state.categories.find(
+        (c) => c.id !== id && c.name.trim().toLowerCase() === targetName.toLowerCase()
+      );
+      if (!targetCat) {
+        throw new Error(`Replacement category "${targetName}" does not exist.`);
+      }
+
+      const nowIso = new Date().toISOString();
+      assignedProjects.forEach((proj) => {
+        proj.category = targetCat.name;
+        proj.category_id = targetCat.id;
+        proj.updated_at = nowIso;
+      });
+      assignedPackages.forEach((pkg) => {
+        pkg.category = targetCat.name;
+      });
+    }
+
+    this.state.categories = this.state.categories.filter((c) => c.id !== id);
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      try {
+        await sb.from('portfolio_categories').delete().eq('id', id);
+      } catch {
+        // Non-fatal mirror error
+      }
+    }
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'DELETE_CATEGORY',
+      tableName: 'portfolio_categories',
+      recordId: id,
+      snapshot: existing,
+      summary: `Deleted category "${existing.name}" (${assignedProjects.length} project(s) & ${assignedPackages.length} package(s) reassigned)`,
+    });
+
+    return { deleted: existing, reassignedCount: totalAssigned };
+  }
+
+  // 18. Process Steps Update (Homepage Workflow Section)
+  public async updateProcessSteps(
+    steps: ProcessStepItem[],
+    actor: string
+  ): Promise<ProcessStepItem[]> {
+    this.state.processSteps = steps.map((s, idx) => ({
+      ...s,
+      id: s.id || `proc-${idx + 1}`,
+      step_number: s.step_number || String(idx + 1).padStart(2, '0'),
+      order_index: idx + 1,
+      created_at: s.created_at || new Date().toISOString(),
+    }));
+
+    this.recordAuditAndRevision({
+      actor,
+      action: 'UPDATE_PROCESS_STEPS',
+      tableName: 'process_steps',
+      recordId: 'all',
+      snapshot: this.state.processSteps,
+      summary: 'Updated studio workflow process steps',
+    });
+
+    return this.state.processSteps;
+  }
+
+  // 19. Reset to Default Seed Data
+  public async resetToSeed(actor: string): Promise<CMSContentState> {
+    this.state = JSON.parse(JSON.stringify(INITIAL_CONTENT));
+    this.recordAuditAndRevision({
+      actor,
+      action: 'RESET_TO_SEED',
+      tableName: 'all_tables',
+      recordId: 'seed-2026',
+      summary: 'Content database restored to factory English seed data',
+    });
+    return this.state;
+  }
+}
+
+export const cmsService = new CMSDataService();

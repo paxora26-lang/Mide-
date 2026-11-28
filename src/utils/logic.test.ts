@@ -1,0 +1,483 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  slugify,
+  formatCurrency,
+  validateEnquiry,
+  isTokenValid,
+  sanitizeWhatsAppNumber,
+  buildWhatsAppClickToChatUrl,
+  buildBookingWhatsAppMessage,
+  buildBookingWhatsAppUrl,
+  getPackageCategories,
+  filterPackagesByCategory,
+  normalizeNairaSymbol,
+  normalizeNairaText,
+  paginateItems,
+  normalizeSettingsPatch,
+  normalizeThemePatch,
+  selectPublishedContent,
+  resolveAppRoute,
+} from './logic.js';
+import { PortfolioProjectSchema, SiteSettingsSchema, PackageSchema } from '../lib/schemas.js';
+import { INITIAL_CONTENT } from '../lib/initialData.js';
+import { CMSDataService } from '../server/cmsService.js';
+
+test('slugify transforms Portuguese titles into clean URL slugs', () => {
+  assert.equal(slugify('Mareté Cervejaria Artesanal'), 'marete-cervejaria-artesanal');
+  assert.equal(slugify('Grão Miúdo Pães & Cia'), 'grao-miudo-paes-cia');
+  assert.equal(slugify('  Projeto 2026!  '), 'projeto-2026');
+});
+
+test('formatCurrency and Naira normalizers format numbers accurately in Naira (₦)', () => {
+  assert.equal(formatCurrency(2800), '₦ 2.800');
+  assert.equal(formatCurrency(6500, '₦'), '₦ 6.500');
+  assert.equal(formatCurrency(11900, 'R$'), 'R$ 11.900');
+  assert.equal(normalizeNairaSymbol('R$'), '₦');
+  assert.equal(normalizeNairaSymbol('$'), '₦');
+  assert.equal(normalizeNairaSymbol('₦'), '₦');
+  assert.equal(
+    normalizeNairaText('or 3x of R$ 933.33 · R$ 2,660 via instant transfer'),
+    'or 3x of ₦ 933.33 · ₦ 2,660 via instant transfer'
+  );
+});
+
+test('validateEnquiry catches empty or invalid fields', () => {
+  const invalid = validateEnquiry({
+    client_name: '',
+    client_email: 'invalid-email',
+    message: 'short',
+  });
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.errors.client_name);
+  assert.ok(invalid.errors.client_email);
+  assert.ok(invalid.errors.message);
+
+  const valid = validateEnquiry({
+    client_name: 'Ana Beatriz Lins',
+    client_email: 'ana@empresa.com.br',
+    message: 'Gostaria de cotar um ensaio de embalagens para 8 novos produtos.',
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(Object.keys(valid.errors).length, 0);
+});
+
+test('isTokenValid checks expiration and used status accurately', () => {
+  const future = Date.now() + 60000;
+  const past = Date.now() - 60000;
+
+  assert.equal(isTokenValid({ expires_at: future, used: false }), true);
+  assert.equal(isTokenValid({ expires_at: future, used: true }), false);
+  assert.equal(isTokenValid({ expires_at: past, used: false }), false);
+  assert.equal(isTokenValid(null), false);
+});
+
+test('buildWhatsAppClickToChatUrl builds official wa.me links with and without selected package', () => {
+  assert.equal(sanitizeWhatsAppNumber('+55 (81) 90000-2418'), '5581900002418');
+
+  const withoutPkg = buildWhatsAppClickToChatUrl({
+    phone: '+55 (81) 90000-2418',
+    defaultMessage: "Hello! I'm interested in your photography services.",
+  });
+  assert.equal(
+    withoutPkg,
+    `https://wa.me/5581900002418?text=${encodeURIComponent(
+      "Hello! I'm interested in your photography services."
+    )}`
+  );
+
+  const withPkg = buildWhatsAppClickToChatUrl({
+    phone: '5581900002418',
+    defaultMessage: "Hello! I'm interested in your photography services.",
+    selectedPackage: 'Editorial Campaign',
+  });
+  assert.equal(
+    withPkg,
+    `https://wa.me/5581900002418?text=${encodeURIComponent(
+      "Hello! I'm interested in your photography services. I'd like to know more about the Editorial Campaign package."
+    )}`
+  );
+});
+
+test('buildBookingWhatsAppUrl formats exact details based on selected work category or package', () => {
+  const categoryUrl = buildBookingWhatsAppUrl({
+    phone: '(81) 90000-2418',
+    brandName: 'davi.arraes',
+    clientName: 'Clara Monteiro',
+    clientEmail: 'clara@studio.com',
+    selectionType: 'category',
+    selectedLabel: 'Weddings',
+    categoryName: 'Weddings',
+    preferredDate: '2026-12-18',
+    message: 'Full-day editorial wedding coverage in Recife.',
+  });
+
+  assert.ok(categoryUrl.startsWith('https://wa.me/5581900002418?text='));
+  const decodedCategory = decodeURIComponent(categoryUrl.split('?text=')[1]);
+  assert.ok(decodedCategory.includes('• Name: Clara Monteiro'));
+  assert.ok(decodedCategory.includes('• Email: clara@studio.com'));
+  assert.ok(decodedCategory.includes('• Category of Work: Weddings'));
+  assert.ok(decodedCategory.includes('• Target Date: 2026-12-18'));
+  assert.ok(decodedCategory.includes('• Project Scope & Timeline: Full-day editorial wedding coverage in Recife.'));
+
+  const pkgMessage = buildBookingWhatsAppMessage({
+    brandName: 'davi.arraes',
+    clientName: 'Lucas Silva',
+    clientEmail: 'lucas@brand.co',
+    selectionType: 'package',
+    selectedLabel: 'Full Campaign',
+    categoryName: 'Commercial',
+    packageName: 'Full Campaign',
+    packagePriceFormatted: '₦ 6.500',
+    message: 'Product launch lookbook for 12 SKUs.',
+  });
+
+  assert.ok(pkgMessage.includes('• Category of Work: Commercial'));
+  assert.ok(pkgMessage.includes('• Selected Package: Full Campaign (₦ 6.500)'));
+  assert.equal(pkgMessage.includes('Target Date'), false);
+});
+
+test('PortfolioProjectSchema accepts dynamic custom categories created in the CMS', () => {
+  const parsed = PortfolioProjectSchema.safeParse({
+    title: 'Fine Art Monochrome Study',
+    slug: 'fine-art-monochrome-study',
+    category: 'Fine Art Monochrome',
+    description: 'Studio lighting exploration',
+    cover_image: '/assets/studio/editorial-1.svg',
+    images: ['/assets/studio/editorial-1.svg'],
+  });
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    assert.equal(parsed.data.category, 'Fine Art Monochrome');
+  }
+});
+
+test('getPackageCategories and filterPackagesByCategory return distinct prices per selected category', () => {
+  const samplePackages = [
+    { id: '1', name: 'Essential Session', category: 'Commercial', price: 2800, order_index: 1 },
+    { id: '2', name: 'Full Campaign', category: 'Commercial', price: 6500, order_index: 2 },
+    { id: '3', name: 'Signature Wedding', category: 'Weddings', price: 7900, order_index: 3 },
+    { id: '4', name: 'Studio Lookbook', category: 'Fashion', price: 3200, order_index: 4 },
+  ];
+  const sampleCategories = [
+    { name: 'Commercial', visibility: true, sort_order: 1 },
+    { name: 'Weddings', visibility: true, sort_order: 2 },
+    { name: 'Fashion', visibility: true, sort_order: 3 },
+  ];
+
+  const cats = getPackageCategories(samplePackages, sampleCategories);
+  assert.deepEqual(cats, ['Commercial', 'Weddings', 'Fashion']);
+
+  const weddingPkgs = filterPackagesByCategory(samplePackages, 'Weddings');
+  assert.equal(weddingPkgs.length, 1);
+  assert.equal(weddingPkgs[0].name, 'Signature Wedding');
+  assert.equal(weddingPkgs[0].price, 7900);
+
+  const parsedPkg = PackageSchema.safeParse({
+    name: 'Destination Wedding Weekend',
+    category: 'Weddings',
+    price: 12500,
+    timeframe_label: '6 WEEKS',
+    features: ['Full weekend documentary', 'Fine art linen album'],
+  });
+  assert.equal(parsedPkg.success, true);
+  if (parsedPkg.success) {
+    assert.equal(parsedPkg.data.category, 'Weddings');
+    assert.equal(parsedPkg.data.price, 12500);
+  }
+});
+
+test('SiteSettingsSchema preserves hero CTA button destinations and WhatsApp settings', () => {
+  const parsed = SiteSettingsSchema.safeParse({
+    brand_name: 'Lumina Studio',
+    tagline: 'Visual Storytelling',
+    hero_headline: 'Editorial & Commercial Photography',
+    hero_subheadline: 'Crafting iconic imagery',
+    hero_cta_text: 'Explore Works',
+    hero_primary_cta_text: 'View Portfolio',
+    hero_primary_cta_url: '#portfolio',
+    hero_secondary_cta_text: 'Book a Shoot',
+    hero_secondary_cta_url: '#contact',
+    hero_image: '/assets/studio/hero.svg',
+    about_text: 'Over a decade of visual storytelling.',
+    about_image: '/assets/studio/portrait.svg',
+    years_experience: 12,
+    projects_completed: 240,
+    awards_won: 18,
+    client_satisfaction: '99%',
+    contact_email: 'studio@lumina.com',
+    contact_phone: '+1 555 234 5678',
+    address: 'SoHo, New York',
+    whatsapp_number: '+15552345678',
+    whatsapp_default_message: 'Hello Studio!',
+    whatsapp_enabled: true,
+    navbar_cta_label: 'Book a Session',
+    navbar_show_availability: false,
+    navbar_show_guide_button: false,
+    hero_show_stamp: true,
+    hero_stamp_text: '• AVAILABLE FOR SHOOTS • 2026',
+    hero_show_floating_cards: true,
+    hero_show_card_1: false,
+    hero_card_1_title: '12 years',
+    hero_card_1_subtitle: 'of visual direction',
+    hero_card_2_title: '+240 brands',
+    hero_card_2_subtitle: 'worldwide',
+    about_show_image_cards: true,
+    about_show_stats: false,
+    about_image_badge_text: 'NEW YORK • STUDIO',
+    footer_copyright_text: '© 2026 Lumina Studio',
+  });
+  assert.equal(parsed.success, true);
+  if (parsed.success) {
+    assert.equal(parsed.data.hero_primary_cta_url, '#portfolio');
+    assert.equal(parsed.data.hero_secondary_cta_url, '#contact');
+    assert.equal(parsed.data.whatsapp_number, '+15552345678');
+    assert.equal(parsed.data.navbar_cta_label, 'Book a Session');
+    assert.equal(parsed.data.hero_card_1_title, '12 years');
+    assert.equal(parsed.data.hero_card_2_title, '+240 brands');
+    assert.equal(parsed.data.about_image_badge_text, 'NEW YORK • STUDIO');
+    assert.equal(parsed.data.footer_copyright_text, '© 2026 Lumina Studio');
+  }
+});
+
+test('paginateItems clamps page bounds and slices collections cleanly for CMS tabs', () => {
+  const items = Array.from({ length: 10 }, (_, i) => `item-${i + 1}`);
+
+  const p1 = paginateItems(items, 1, 4);
+  assert.equal(p1.page, 1);
+  assert.equal(p1.totalPages, 3);
+  assert.equal(p1.startIndex, 0);
+  assert.equal(p1.endIndex, 4);
+  assert.deepEqual(p1.items, ['item-1', 'item-2', 'item-3', 'item-4']);
+
+  const p3 = paginateItems(items, 99, 4);
+  assert.equal(p3.page, 3);
+  assert.equal(p3.startIndex, 8);
+  assert.equal(p3.endIndex, 10);
+  assert.deepEqual(p3.items, ['item-9', 'item-10']);
+
+  const pZero = paginateItems(items, 0, 4);
+  assert.equal(pZero.page, 1);
+  assert.equal(pZero.items.length, 4);
+
+  const empty = paginateItems([], 2, 4);
+  assert.equal(empty.page, 1);
+  assert.equal(empty.totalPages, 1);
+  assert.equal(empty.totalItems, 0);
+  assert.deepEqual(empty.items, []);
+});
+
+test('normalizeSettingsPatch mirrors WhatsApp channels and all CMS alias pairs bidirectionally', () => {
+  const base = INITIAL_CONTENT.settings;
+
+  const waUpdate = normalizeSettingsPatch(base, { contact_whatsapp: '+234 803 555 0199' });
+  assert.equal(waUpdate.contact_whatsapp, '+234 803 555 0199');
+  assert.equal(waUpdate.whatsapp_number, '2348035550199');
+  assert.equal(waUpdate.chat_owner_whatsapp, '2348035550199');
+  assert.equal(waUpdate.contact_phone, '+234 803 555 0199');
+
+  const aliasUpdate = normalizeSettingsPatch(base, {
+    announcement_enabled: true,
+    announcement_text: 'Bookings open for Q4',
+    cta_banner_subheadline: 'Tell us about your launch.',
+    cta_banner_button_text: 'Book Session',
+    availability_status: 'Q4 Slots Open',
+    hero_primary_cta_text: 'Get Quote',
+    hero_secondary_cta_text: 'See Portfolio',
+    contact_location_text: 'Lagos · Victoria Island',
+    seo_og_image: '/assets/studio/og-custom.png',
+  });
+  assert.equal(aliasUpdate.announcement_banner_enabled, true);
+  assert.equal(aliasUpdate.announcement_banner_text, 'Bookings open for Q4');
+  assert.equal(aliasUpdate.cta_banner_subtext, 'Tell us about your launch.');
+  assert.equal(aliasUpdate.cta_banner_button_label, 'Book Session');
+  assert.equal(aliasUpdate.cta_banner_badge, 'Q4 Slots Open');
+  assert.equal(aliasUpdate.hero_cta_primary_label, 'Get Quote');
+  assert.equal(aliasUpdate.hero_cta_secondary_label, 'See Portfolio');
+  assert.equal(aliasUpdate.location, 'Lagos · Victoria Island');
+  assert.equal(aliasUpdate.og_image, '/assets/studio/og-custom.png');
+});
+
+test('normalizeThemePatch keeps legacy and canonical theme keys synchronized', () => {
+  const updated = normalizeThemePatch(INITIAL_CONTENT.theme, {
+    background_primary: '#10120F',
+    accent_color: '#D4FF4D',
+    font_sans: 'Inter',
+  });
+  assert.equal(updated.background_primary, '#10120F');
+  assert.equal(updated.bg_primary, '#10120F');
+  assert.equal(updated.accent_primary, '#D4FF4D');
+  assert.equal(updated.accent_color, '#D4FF4D');
+  assert.equal(updated.font_body, 'Inter');
+  assert.equal(updated.font_sans, 'Inter');
+});
+
+test('selectPublishedContent strips drafts, hidden items, and non-homepage pageSections', () => {
+  const draftState = {
+    ...INITIAL_CONTENT,
+    portfolio: [
+      ...INITIAL_CONTENT.portfolio,
+      {
+        ...INITIAL_CONTENT.portfolio[0],
+        id: 'proj-draft-test',
+        slug: 'draft-test',
+        title: 'Secret Draft Shoot',
+        status: 'draft' as const,
+        published: false,
+      },
+    ],
+    services: [
+      ...INITIAL_CONTENT.services,
+      {
+        ...INITIAL_CONTENT.services[0],
+        id: 'srv-hidden-test',
+        title: 'Hidden Service',
+        published: false,
+      },
+    ],
+    packages: [
+      ...INITIAL_CONTENT.packages,
+      {
+        ...INITIAL_CONTENT.packages[0],
+        id: 'pkg-hidden-test',
+        name: 'Hidden Tier',
+        published: false,
+      },
+    ],
+    faqs: [
+      ...INITIAL_CONTENT.faqs,
+      {
+        ...INITIAL_CONTENT.faqs[0],
+        id: 'faq-hidden-test',
+        question: 'Hidden FAQ?',
+        published: false,
+      },
+    ],
+    categories: [
+      ...INITIAL_CONTENT.categories,
+      {
+        id: 'cat-hidden-test',
+        name: 'Internal Only',
+        slug: 'internal-only',
+        sort_order: 99,
+        visibility: false,
+      },
+    ],
+    pageSections: [
+      ...INITIAL_CONTENT.pageSections,
+      {
+        id: 'sec-header',
+        page_id: 'page-home',
+        section_type: 'header',
+        position: 99,
+        enabled: true,
+        content_json: {},
+      },
+      {
+        id: 'sec-footer',
+        page_id: 'page-home',
+        section_type: 'footer',
+        position: 100,
+        enabled: true,
+        content_json: {},
+      },
+    ],
+  };
+
+  const pub = selectPublishedContent(draftState);
+  assert.equal(pub.portfolio.some((p) => p.id === 'proj-draft-test'), false);
+  assert.equal(pub.services.some((s) => s.id === 'srv-hidden-test'), false);
+  assert.equal(pub.packages.some((p) => p.id === 'pkg-hidden-test'), false);
+  assert.equal(pub.faqs.some((f) => f.id === 'faq-hidden-test'), false);
+  assert.equal(pub.categories.some((c) => c.id === 'cat-hidden-test'), false);
+  assert.equal(
+    pub.pageSections.some((s) => ['header', 'footer', 'process', 'workflow'].includes(s.section_type)),
+    false
+  );
+});
+
+test('CMSDataService preserves package category, defaults currency to ₦, and cascades category rename/delete to packages', async () => {
+  const tmpFile = path.join(os.tmpdir(), `cms-sync-test-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  try {
+    const svc = new CMSDataService(tmpFile);
+
+    // 1. Create custom category + package inside it
+    const createdCat = await svc.createCategory(
+      { name: 'Architecture', slug: 'architecture', visibility: true },
+      'test-admin'
+    );
+    assert.equal(createdCat.name, 'Architecture');
+
+    const pkg = await svc.createPackage(
+      {
+        name: 'Architectural Showcase',
+        category: 'Architecture',
+        price: 9500,
+        features: ['Full interior & exterior set'],
+      },
+      'test-admin'
+    );
+    assert.equal(pkg.category, 'Architecture');
+    assert.equal(pkg.currency, '₦');
+
+    // 2. Rename category and confirm package category cascades
+    const renamedCat = await svc.updateCategory(
+      createdCat.id,
+      { name: 'Real Estate', slug: 'real-estate' },
+      'test-admin'
+    );
+    assert.equal(renamedCat.name, 'Real Estate');
+    const afterRename = svc.getPublishedContent().packages.find((p) => p.id === pkg.id);
+    assert.equal(afterRename?.category, 'Real Estate');
+
+    // 3. Deleting category with assigned package requires reassignment
+    await assert.rejects(
+      () => svc.deleteCategory(createdCat.id, undefined, 'test-admin'),
+      /package\(s\) assigned/i
+    );
+
+    // 4. Deleting with reassignment moves the package cleanly
+    const reassignedDelete = await svc.deleteCategory(createdCat.id, 'Commercial', 'test-admin');
+    assert.equal(reassignedDelete.reassignedCount, 1);
+    const afterReassign = svc.getPublishedContent().packages.find((p) => p.id === pkg.id);
+    assert.equal(afterReassign?.category, 'Commercial');
+
+    // 5. Updating settings syncs all WhatsApp channels in published content immediately
+    await svc.updateSettings({ contact_whatsapp: '+234 809 111 2233' }, 'test-admin');
+    const pubSettings = svc.getPublishedContent().settings;
+    assert.equal(pubSettings.contact_whatsapp, '+234 809 111 2233');
+    assert.equal(pubSettings.whatsapp_number, '2348091112233');
+    assert.equal(pubSettings.chat_owner_whatsapp, '2348091112233');
+    assert.equal(pubSettings.contact_phone, '+234 809 111 2233');
+  } finally {
+    if (fs.existsSync(tmpFile)) {
+      fs.unlinkSync(tmpFile);
+    }
+  }
+});
+
+test('resolveAppRoute normalizes paths, matches valid routes, and returns explicit not_found for unknown URLs', () => {
+  assert.deepEqual(resolveAppRoute('/'), { type: 'home' });
+  assert.deepEqual(resolveAppRoute('/about/'), { type: 'about' });
+  assert.deepEqual(resolveAppRoute('/services?utm=1'), { type: 'services' });
+  assert.deepEqual(resolveAppRoute('/packages'), { type: 'packages' });
+  assert.deepEqual(resolveAppRoute('/contact#form'), { type: 'contact' });
+  assert.deepEqual(resolveAppRoute('/portfolio'), { type: 'portfolio' });
+  assert.deepEqual(resolveAppRoute('/portfolio/casamento-no-cariri/'), {
+    type: 'portfolio_slug',
+    slug: 'casamento-no-cariri',
+  });
+  assert.deepEqual(resolveAppRoute('/cmssuperadmin2026'), { type: 'admin' });
+  assert.deepEqual(resolveAppRoute('/unknown-page'), {
+    type: 'not_found',
+    path: '/unknown-page',
+  });
+  assert.deepEqual(resolveAppRoute('/portfolio/nested/too/deep'), {
+    type: 'not_found',
+    path: '/portfolio/nested/too/deep',
+  });
+});
+

@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 1000" width="800" height="1000">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="65%" r="55%">
+      <stop offset="0%" stop-color="#23281E" />
+      <stop offset="60%" stop-color="#11130F" />
+      <stop offset="100%" stop-color="#090A08" />
+    </radialGradient>
+    <linearGradient id="limeArc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C5FF3D" />
+      <stop offset="100%" stop-color="#9EE01A" />
+    </linearGradient>
+    <linearGradient id="skinTone" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9F6B49" />
+      <stop offset="50%" stop-color="#7D4F32" />
+      <stop offset="100%" stop-color="#58341E" />
+    </linearGradient>
+    <linearGradient id="shirtGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2D302B" />
+      <stop offset="50%" stop-color="#1D1F1B" />
+      <stop offset="100%" stop-color="#121411" />
+    </linearGradient>
+    <linearGradient id="rimLight" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C5FF3D" stop-opacity="0.65" />
+      <stop offset="30%" stop-color="#C5FF3D" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Studio Dark Backdrop -->
+  <rect width="800" height="1000" fill="url(#bgGlow)" />
+
+  <!-- Subtle Geometric Studio Rings (Matching Reference 3) -->
+  <circle cx="430" cy="600" r="340" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1.5" />
+  <circle cx="430" cy="600" r="260" fill="none" stroke="#C5FF3D" stroke-opacity="0.12" stroke-width="1" />
+
+  <!-- Large Neon-Lime Backplate Circle Behind Subject -->
+  <circle cx="460" cy="840" r="245" fill="url(#limeArc)" />
+
+  <!-- Photographer Shoulders & Overshirt (Arms Crossed Pose) -->
+  <path d="M140,1000 C145,740 230,630 400,630 C570,630 655,740 660,1000 Z" fill="url(#shirtGrad)" stroke="#383C35" stroke-width="2" />
+  <!-- Inner Dark Crewneck Tee -->
+  <path d="M325,630 L475,630 L445,780 L355,780 Z" fill="#111210" />
+  <!-- Shirt Collar Left & Right -->
+  <path d="M315,610 L365,695 L285,685 Z" fill="#252823" stroke="#3A3E37" stroke-width="1.5" />
+  <path d="M485,610 L435,695 L515,685 Z" fill="#252823" stroke="#3A3E37" stroke-width="1.5" />
+
+  <!-- Neck -->
+  <rect x="352" y="510" width="96" height="135" rx="36" fill="url(#skinTone)" />
+  <path d="M352,555 Q400,595 448,555 L448,620 L352,620 Z" fill="#462816" opacity="0.45" />
+
+  <!-- Ears -->
+  <ellipse cx="292" cy="405" rx="18" ry="34" fill="#7D4F32" />
+  <ellipse cx="508" cy="405" rx="18" ry="34" fill="#683F25" />
+
+  <!-- Head Structure -->
+  <rect x="302" y="245" width="196" height="275" rx="94" fill="url(#skinTone)" />
+  <!-- Rim Light on Right Cheek -->
+  <rect x="302" y="245" width="196" height="275" rx="94" fill="url(#rimLight)" />
+
+  <!-- Modern Fade Haircut -->
+  <path d="M300,340 C295,235 340,198 400,198 C460,198 505,235 500,340 C488,285 455,262 400,262 C345,262 312,285 300,340 Z" fill="#161616" />
+  <!-- Textured Top Curl Detail -->
+  <circle cx="355" cy="222" r="24" fill="#1C1C1C" />
+  <circle cx="395" cy="215" r="28" fill="#181818" />
+  <circle cx="438" cy="222" r="24" fill="#1C1C1C" />
+
+  <!-- Neat Beard & Mustache -->
+  <path d="M304,405 C304,485 345,524 400,524 C455,524 496,485 496,405 C490,445 468,472 440,480 C432,452 418,442 400,442 C382,442 368,452 360,480 C332,472 310,445 304,405 Z" fill="#1A1817" opacity="0.92" />
+  <!-- Warm Smile -->
+  <path d="M362,456 Q400,484 438,456 Q400,472 362,456 Z" fill="#F6F7F3" />
+  <path d="M356,448 Q400,464 444,448" fill="none" stroke="#141312" stroke-width="7" stroke-linecap="round" />
+
+  <!-- Eyebrows -->
+  <path d="M332,348 Q358,338 380,346" fill="none" stroke="#181615" stroke-width="7" stroke-linecap="round" />
+  <path d="M420,346 Q442,338 468,348" fill="none" stroke="#181615" stroke-width="7" stroke-linecap="round" />
+
+  <!-- Eyes -->
+  <circle cx="356" cy="376" r="8" fill="#161413" />
+  <circle cx="358" cy="374" r="2.5" fill="#FFFFFF" />
+  <circle cx="444" cy="376" r="8" fill="#161413" />
+  <circle cx="446" cy="374" r="2.5" fill="#FFFFFF" />
+
+  <!-- Signature Clear/Metallic Designer Glasses -->
+  <rect x="318" y="350" width="74" height="54" rx="18" fill="#ffffff" fill-opacity="0.05" stroke="#D8DBD4" stroke-width="3.5" />
+  <rect x="408" y="350" width="74" height="54" rx="18" fill="#ffffff" fill-opacity="0.05" stroke="#D8DBD4" stroke-width="3.5" />
+  <path d="M392,372 Q400,366 408,372" fill="none" stroke="#D8DBD4" stroke-width="3.5" />
+  <line x1="302" y1="372" x2="318" y2="368" stroke="#D8DBD4" stroke-width="3" />
+  <line x1="482" y1="368" x2="498" y2="372" stroke="#D8DBD4" stroke-width="3" />
+
+  <!-- Nose -->
+  <path d="M400,372 L392,422 Q400,428 410,422" fill="none" stroke="#53301B" stroke-width="4" stroke-linecap="round" />
+
+  <!-- Crossed Forearms & Professional Camera Strap Detail -->
+  <path d="M210,850 C250,785 350,775 535,815 L560,910 C390,905 260,910 200,945 Z" fill="#8C5A3C" />
+  <path d="M585,840 C520,780 410,780 255,830 L240,925 C400,915 510,915 595,940 Z" fill="#784B30" />
+
+  <!-- Rolled Sleeves -->
+  <path d="M150,790 L265,785 L250,915 L140,900 Z" fill="#232620" stroke="#343830" stroke-width="2" />
+  <path d="M650,790 L535,785 L550,915 L660,900 Z" fill="#1E201C" stroke="#343830" stroke-width="2" />
+
+  <!-- Subtle Leica/Medium-Format Camera Hanging at Chest -->
+  <g transform="translate(335, 710)">
+    <rect x="0" y="0" width="130" height="82" rx="12" fill="#181917" stroke="#454943" stroke-width="2.5" />
+    <circle cx="65" cy="42" r="30" fill="#0E0F0D" stroke="#A0A49B" stroke-width="3" />
+    <circle cx="65" cy="42" r="18" fill="#161B12" stroke="#C5FF3D" stroke-width="1.5" stroke-opacity="0.6" />
+    <circle cx="72" cy="35" r="5" fill="#C5FF3D" opacity="0.45" />
+    <rect x="16" y="-8" width="24" height="8" rx="3" fill="#A0A49B" />
+    <circle cx="108" cy="18" r="5" fill="#E11D48" />
+  </g>
+</svg>

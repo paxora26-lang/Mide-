@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800" width="800" height="800">
+  <defs>
+    <radialGradient id="bakeryLight" cx="45%" cy="50%" r="60%">
+      <stop offset="0%" stop-color="#2A1D15" />
+      <stop offset="65%" stop-color="#120C09" />
+      <stop offset="100%" stop-color="#070504" />
+    </radialGradient>
+    <linearGradient id="kraftBag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C89D74" />
+      <stop offset="60%" stop-color="#9E734E" />
+      <stop offset="100%" stop-color="#6E4D30" />
+    </linearGradient>
+    <radialGradient id="breadCrust" cx="40%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#D4955A" />
+      <stop offset="50%" stop-color="#8C4A20" />
+      <stop offset="100%" stop-color="#3E1D0A" />
+    </radialGradient>
+  </defs>
+
+  <rect width="800" height="800" fill="url(#bakeryLight)" />
+  <rect x="0" y="540" width="800" height="260" fill="#18110C" />
+
+  <!-- Kraft Bakery Bag (Left) -->
+  <g transform="translate(95, 190)">
+    <polygon points="15,0 195,0 210,360 0,360" fill="url(#kraftBag)" />
+    <polygon points="15,0 105,28 195,0 180,45 30,45" fill="#DFB78C" />
+    <circle cx="105" cy="150" r="32" fill="#7C3F1C" />
+    <path d="M95,158 Q105,135 115,158 M105,132 L105,166" stroke="#F5E6D3" stroke-width="3" fill="none" />
+  </g>
+
+  <!-- Artisanal Packaging Box (Center-Right) -->
+  <g transform="translate(320, 275)">
+    <rect x="0" y="0" width="280" height="240" rx="18" fill="#F3E5D0" />
+    <rect x="0" y="0" width="280" height="65" rx="14" fill="#9A5229" />
+    <circle cx="140" cy="145" r="38" fill="#9A5229" />
+  </g>
+
+  <!-- Sourdough Loaf (Foreground Center) -->
+  <g transform="translate(230, 445)">
+    <ellipse cx="145" cy="85" rx="145" ry="92" fill="url(#breadCrust)" />
+    <!-- Flour Scoring Marks -->
+    <path d="M55,65 Q145,25 235,65" fill="none" stroke="#EED9C4" stroke-width="8" stroke-linecap="round" opacity="0.75" />
+    <path d="M75,95 Q145,65 215,95" fill="none" stroke="#EED9C4" stroke-width="6" stroke-linecap="round" opacity="0.6" />
+  </g>
+
+  <!-- Second Baguette/Loaf (Right) -->
+  <g transform="translate(520, 465)">
+    <ellipse cx="120" cy="70" rx="125" ry="72" fill="url(#breadCrust)" />
+    <path d="M45,55 Q120,30 195,55" fill="none" stroke="#EED9C4" stroke-width="6" stroke-linecap="round" opacity="0.7" />
+  </g>
+</svg>
