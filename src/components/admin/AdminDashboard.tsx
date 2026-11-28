@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useCMS } from '../../context/CMSContext';
 import {
   PortfolioItem,
@@ -7,6 +7,7 @@ import {
   TestimonialItem,
   FaqItem,
   SiteSettings,
+  NavigationItem,
   PortfolioCategoryRecord,
   ProcessStepItem,
   PageSectionRecord,
@@ -139,6 +140,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const {
     content,
     loading,
+    getLastError,
     logout,
     refreshContent,
     updateSettings,
@@ -273,13 +275,69 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('brand');
   const [settingsDraft, setSettingsDraft] = useState<SiteSettings | null>(null);
   const [themeDraft, setThemeDraft] = useState(content?.theme || null);
+  const prevSettingsTabActiveRef = useRef<boolean>(false);
+
+  // Local navigation draft + debounced save so typing never fires per-keystroke racing POSTs
+  const [navDrafts, setNavDrafts] = useState<Record<string, { label: string; url: string }>>({});
+  const navSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   useEffect(() => {
-    if (activeTab === 'settings') {
+    const isSettingsTab = activeTab === 'settings';
+    if (isSettingsTab && !prevSettingsTabActiveRef.current) {
       setSettingsDraft({ ...content.settings });
       setThemeDraft({ ...content.theme });
+    } else if (isSettingsTab && !settingsDraft) {
+      setSettingsDraft({ ...content.settings });
     }
-  }, [activeTab, content.settings, content.theme]);
+    prevSettingsTabActiveRef.current = isSettingsTab;
+  }, [activeTab, content.settings, content.theme, settingsDraft]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(navSaveTimersRef.current).forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
+  const handleNavDraftChange = (
+    nav: NavigationItem,
+    field: 'label' | 'url',
+    value: string
+  ) => {
+    const current = navDrafts[nav.id] || { label: nav.label, url: nav.url };
+    const next = { ...current, [field]: value };
+    setNavDrafts((prev) => ({ ...prev, [nav.id]: next }));
+    if (navSaveTimersRef.current[nav.id]) {
+      clearTimeout(navSaveTimersRef.current[nav.id]);
+    }
+    navSaveTimersRef.current[nav.id] = setTimeout(async () => {
+      delete navSaveTimersRef.current[nav.id];
+      if (!next.label.trim() || !next.url.trim()) return;
+      const ok = await upsertNavigationItem({ ...nav, label: next.label.trim(), url: next.url.trim() });
+      if (!ok) {
+        notify(getLastError() || 'Could not save navigation link', 'error');
+      }
+    }, 500);
+  };
+
+  const handleNavDraftFlush = async (nav: NavigationItem) => {
+    if (navSaveTimersRef.current[nav.id]) {
+      clearTimeout(navSaveTimersRef.current[nav.id]);
+      delete navSaveTimersRef.current[nav.id];
+    }
+    const draft = navDrafts[nav.id];
+    if (!draft) return;
+    const cleanLabel = draft.label.trim();
+    const cleanUrl = draft.url.trim();
+    if (!cleanLabel || !cleanUrl) {
+      notify('Navigation label and URL are both required', 'error');
+      return;
+    }
+    if (cleanLabel === nav.label && cleanUrl === nav.url) return;
+    const ok = await upsertNavigationItem({ ...nav, label: cleanLabel, url: cleanUrl });
+    if (!ok) {
+      notify(getLastError() || 'Could not save navigation link', 'error');
+    }
+  };
 
   // Memoized sorted collections
   const sortedCategories = useMemo(() => {
@@ -422,7 +480,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         tasks.push(updateProcessSteps(sectionDraftProcess));
       }
 
-      await Promise.all(tasks);
+      const results = await Promise.all(tasks);
+      if (results.some((ok) => !ok)) {
+        setSaveState('dirty');
+        notify(getLastError() || 'Failed to save section changes to server', 'error');
+        return;
+      }
 
       if (publish) {
         setSaveState('saved');
@@ -433,7 +496,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     } catch (err: any) {
       setSaveState('dirty');
-      notify(err?.message || 'Failed to save section changes', 'error');
+      notify(err?.message || getLastError() || 'Failed to save section changes', 'error');
     }
   };
 
@@ -443,19 +506,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const list = [...homePageSections];
     const [moved] = list.splice(index, 1);
     list.splice(targetIndex, 0, moved);
-    await reorderPageSections(
+    const ok = await reorderPageSections(
       'page-home',
       list.map((s) => s.id)
     );
+    if (!ok) {
+      notify(getLastError() || 'Failed to update section order', 'error');
+      return;
+    }
     notify('Homepage section order updated');
   };
 
   const handleToggleSectionVisibility = async (section: PageSectionRecord) => {
     const nextEnabled = section.enabled === false ? true : false;
-    await upsertPageSection({
+    const ok = await upsertPageSection({
       ...section,
       enabled: nextEnabled,
     });
+    if (!ok) {
+      notify(getLastError() || 'Failed to update section visibility', 'error');
+      return;
+    }
     const meta = SECTION_TYPE_META[section.section_type];
     notify(
       `${meta?.title || section.section_type} is now ${nextEnabled ? 'visible' : 'hidden'}`
@@ -531,7 +602,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const next = [...sortedCategories];
     const [moved] = next.splice(index, 1);
     next.splice(targetIndex, 0, moved);
-    await reorderCategories(next.map((c) => c.id));
+    const ok = await reorderCategories(next.map((c) => c.id));
+    if (!ok) {
+      notify(getLastError() || 'Failed to update category order', 'error');
+      return;
+    }
     notify('Category order updated');
   };
 
@@ -604,11 +679,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     const cleanCategory = (editingProject.category || '').trim() || 'Commercial';
     const cleanSlug = slugify(editingProject.slug || cleanTitle);
+    const cleanGallery = (editingProject.gallery_images || []).filter((u) => Boolean(u && u.trim()));
+    const resolvedCover =
+      (editingProject.cover_image || '').trim() ||
+      cleanGallery[0] ||
+      '/assets/studio/case-marete.svg';
     const payload: Partial<PortfolioItem> = {
       ...editingProject,
       title: cleanTitle,
       slug: cleanSlug,
       category: cleanCategory,
+      cover_image: resolvedCover,
+      gallery_images: cleanGallery,
       summary: editingProject.summary || editingProject.description || cleanTitle,
       description: editingProject.description || editingProject.summary || cleanTitle,
       status: targetStatus,
@@ -620,7 +702,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       : await createPortfolioItem(payload);
 
     if (!ok) {
-      notify('Failed to save project', 'error');
+      notify(getLastError() || 'Failed to save project', 'error');
       return;
     }
     setProjectDirty(false);
@@ -684,10 +766,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           });
         };
         img.onload = () => {
-          const maxDim = 2000;
+          const maxDim = 1800;
           const naturalW = img.naturalWidth || 1600;
           const naturalH = img.naturalHeight || 1200;
-          const needsResize = naturalW > maxDim || naturalH > maxDim || file.size > 1_200_000;
+          const needsResize = naturalW > maxDim || naturalH > maxDim || file.size > 900_000;
           if (!needsResize) {
             resolve({
               dataUrl: rawDataUrl,
@@ -718,7 +800,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }
             ctx.drawImage(img, 0, 0, targetW, targetH);
             const targetMime = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
-            const compressed = canvas.toDataURL(targetMime, 0.85);
+            let quality = 0.84;
+            let compressed = canvas.toDataURL(targetMime, quality);
+            while (compressed.length > 1_800_000 && quality > 0.52) {
+              quality = Number((quality - 0.12).toFixed(2));
+              compressed = canvas.toDataURL(targetMime, quality);
+            }
             resolve({
               dataUrl: compressed,
               width: targetW,
@@ -744,25 +831,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const uploadSingleImageFile = async (file: File): Promise<string> => {
     const optimized = await readAndOptimizeImageFile(file);
-    try {
-      const asset = await registerMediaAsset({
-        storage_path: `uploads/${file.name}`,
-        url: optimized.dataUrl,
-        alt_text: file.name.replace(/\.[^.]+$/, ''),
-        width: optimized.width,
-        height: optimized.height,
-        file_size_bytes: optimized.sizeBytes,
-        mime_type: optimized.mimeType,
-        tags: ['uploaded', 'selected-work'],
-        folder: 'portfolio',
-      });
-      if (asset?.url) {
-        return asset.url;
-      }
-    } catch {
-      // Fallback to optimized data URL if server media registration fails
+    const asset = await registerMediaAsset({
+      storage_path: `uploads/${file.name}`,
+      url: optimized.dataUrl,
+      alt_text: file.name.replace(/\.[^.]+$/, ''),
+      width: optimized.width,
+      height: optimized.height,
+      file_size_bytes: optimized.sizeBytes,
+      mime_type: optimized.mimeType,
+      tags: ['uploaded', 'selected-work'],
+      folder: 'portfolio',
+    });
+    if (!asset?.url) {
+      throw new Error(getLastError() || `Failed to upload ${file.name} to storage.`);
     }
-    return optimized.dataUrl;
+    return asset.url;
   };
 
   // Single image file upload helper
@@ -772,8 +855,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   ) => {
     uploadSingleImageFile(file)
       .then((resolvedUrl) => onUploaded(resolvedUrl))
-      .catch(() => {
-        notify(`Could not upload ${file.name}`, 'error');
+      .catch((err: any) => {
+        notify(err?.message || `Could not upload ${file.name}`, 'error');
       });
   };
 
@@ -797,6 +880,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     const uploadedUrls: string[] = new Array(queue.length);
     let completed = 0;
+    let failedCount = 0;
     let cursor = 0;
     const concurrency = Math.min(4, queue.length);
 
@@ -807,6 +891,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           uploadedUrls[idx] = await uploadSingleImageFile(queue[idx]);
         } catch {
           uploadedUrls[idx] = '';
+          failedCount += 1;
         } finally {
           completed += 1;
           setGalleryUploadProgress({ completed, total: queue.length });
@@ -822,13 +907,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         if (!prev) return prev;
         return {
           ...prev,
+          cover_image: prev.cover_image || validUrls[0],
           gallery_images: mergeGalleryImages(prev.gallery_images, validUrls),
         };
       });
       setProjectDirty(true);
       notify(
-        `Added ${validUrls.length} photograph${validUrls.length === 1 ? '' : 's'} to Selected Work gallery`
+        failedCount > 0
+          ? `Added ${validUrls.length} photo${validUrls.length === 1 ? '' : 's'} (${failedCount} failed to upload)`
+          : `Added ${validUrls.length} photograph${validUrls.length === 1 ? '' : 's'} to Selected Work gallery`,
+        failedCount > 0 ? 'info' : 'success'
       );
+    } else if (failedCount > 0) {
+      notify(getLastError() || `Could not upload ${failedCount} selected photo(s).`, 'error');
     }
     setGalleryUploadProgress(null);
   };

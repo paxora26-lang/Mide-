@@ -60,6 +60,7 @@ interface CMSContextType {
   metrics: PlatformMetrics | null;
   loading: boolean;
   error: string | null;
+  getLastError: () => string | null;
   isAuthenticated: boolean;
   adminUser: { email: string; role: string } | null;
   // Auth operations
@@ -155,6 +156,9 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lastVisibilitySyncRef = useRef<number>(0);
   const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateVersionRef = useRef<number>(0);
+  const lastApiErrorRef = useRef<string | null>(null);
+
+  const getLastError = useCallback(() => lastApiErrorRef.current, []);
 
   const notifyContentUpdated = useCallback(() => {
     if (typeof window === 'undefined') return;
@@ -181,7 +185,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return headers;
   };
 
-  const authedFetch = useCallback((url: string, options: RequestInit = {}) => {
+  const authedFetch = useCallback(async (url: string, options: RequestInit = {}) => {
     const authHeaders = getAuthHeaders();
     const mergedHeaders = {
       'Cache-Control': 'no-cache',
@@ -189,11 +193,35 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...authHeaders,
       ...(options.headers || {}),
     };
-    return fetch(url, {
-      cache: 'no-store',
-      ...options,
-      headers: mergedHeaders,
-    });
+    try {
+      const res = await fetch(url, {
+        cache: 'no-store',
+        ...options,
+        headers: mergedHeaders,
+      });
+      if (res.ok) {
+        if (options.method && options.method !== 'GET') {
+          lastApiErrorRef.current = null;
+        }
+      } else if (url.startsWith('/api/cms/')) {
+        const errData = await res.clone().json().catch(() => null);
+        if (res.status === 401) {
+          lastApiErrorRef.current =
+            errData?.error || 'Your admin session expired. Please sign in again.';
+          isAuthenticatedRef.current = false;
+          setIsAuthenticated(false);
+        } else {
+          lastApiErrorRef.current =
+            errData?.error || `Request failed with status ${res.status}.`;
+        }
+      }
+      return res;
+    } catch (err) {
+      if (url.startsWith('/api/cms/')) {
+        lastApiErrorRef.current = 'Network error — could not connect to the CMS server.';
+      }
+      throw err;
+    }
   }, []);
 
   const checkAuth = useCallback(async (): Promise<boolean> => {
@@ -1422,6 +1450,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         metrics,
         loading,
         error,
+        getLastError,
         isAuthenticated,
         adminUser,
         checkAuth,

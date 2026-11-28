@@ -206,6 +206,45 @@ const getActor = (req: Request): string => {
   return (req as Request & { adminEmail?: string }).adminEmail || 'superadmin@daviarraes.com.br';
 };
 
+const formatZodError = (
+  prefix: string,
+  issues: Array<{ path?: PropertyKey[]; message?: string }>
+): string => {
+  const first = issues?.[0];
+  if (!first) return prefix;
+  const fieldPath = Array.isArray(first.path) && first.path.length > 0 ? first.path.join('.') : '';
+  return fieldPath ? `${prefix} (${fieldPath}: ${first.message})` : `${prefix} (${first.message})`;
+};
+
+const sanitizeNumericPatch = <T extends Record<string, any>>(
+  body: T,
+  numericKeys: string[]
+): T => {
+  const copy: Record<string, any> = { ...body };
+  for (const key of numericKeys) {
+    if (copy[key] !== undefined && copy[key] !== null && copy[key] !== '') {
+      const parsed = Number(copy[key]);
+      if (Number.isFinite(parsed)) {
+        copy[key] = parsed;
+      } else {
+        delete copy[key];
+      }
+    }
+  }
+  return copy as T;
+};
+
+// Always hydrate latest Supabase cloud state before ANY protected CMS read or mutation
+// so cold serverless Lambda instances never mutate stale seed state and wipe cloud data.
+app.use('/api/cms', async (_req: Request, _res: Response, next: NextFunction) => {
+  try {
+    await cmsService.ensureFreshState(IS_SERVERLESS);
+  } catch {
+    // Non-fatal fallback to active state
+  }
+  next();
+});
+
 // ------------------------------------------------------------------
 // OBSERVABILITY & HEALTH ENDPOINTS (100K CONCURRENCY READINESS)
 // ------------------------------------------------------------------
@@ -632,9 +671,6 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
 // ------------------------------------------------------------------
 
 app.get('/api/cms/all', requireAdminAuth, async (_req: Request, res: Response) => {
-  if (IS_SERVERLESS) {
-    await cmsService.ensureFreshState();
-  }
   return res.json(cmsService.getAdminState());
 });
 
@@ -642,7 +678,10 @@ app.get('/api/cms/all', requireAdminAuth, async (_req: Request, res: Response) =
 app.put('/api/cms/settings', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = SiteSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid site settings data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid site settings data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const settings = await cmsService.updateSettings(parsed.data, getActor(req));
   return res.json({ ok: true, settings });
@@ -652,7 +691,10 @@ app.put('/api/cms/settings', requireAdminAuth, async (req: Request, res: Respons
 app.put('/api/cms/theme', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = ThemeSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid theme settings data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid theme settings data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const theme = await cmsService.updateTheme(parsed.data, getActor(req));
   return res.json({ ok: true, theme });
@@ -662,7 +704,10 @@ app.put('/api/cms/theme', requireAdminAuth, async (req: Request, res: Response) 
 app.post('/api/cms/navigation', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = NavigationItemSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid navigation item.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid navigation item', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const item = await cmsService.upsertNavigationItem(parsed.data, getActor(req));
   return res.json({ ok: true, item });
@@ -724,14 +769,18 @@ app.put('/api/cms/process-steps', requireAdminAuth, async (req: Request, res: Re
 app.post('/api/cms/portfolio', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = PortfolioProjectSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid portfolio project data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid portfolio project data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const item = await cmsService.createPortfolioProject(parsed.data, getActor(req));
   return res.json({ ok: true, item });
 });
 
 app.put('/api/cms/portfolio/:id', requireAdminAuth, async (req: Request, res: Response) => {
-  const item = await cmsService.updatePortfolioProject(req.params.id, req.body, getActor(req));
+  const patch = sanitizeNumericPatch(req.body || {}, ['year', 'order_index']);
+  const item = await cmsService.updatePortfolioProject(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Portfolio item not found' });
   return res.json({ ok: true, item });
 });
@@ -746,14 +795,18 @@ app.delete('/api/cms/portfolio/:id', requireAdminAuth, async (req: Request, res:
 app.post('/api/cms/services', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = ServiceSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid service data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid service data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const item = await cmsService.createService(parsed.data, getActor(req));
   return res.json({ ok: true, item });
 });
 
 app.put('/api/cms/services/:id', requireAdminAuth, async (req: Request, res: Response) => {
-  const item = await cmsService.updateService(req.params.id, req.body, getActor(req));
+  const patch = sanitizeNumericPatch(req.body || {}, ['starting_price', 'order_index']);
+  const item = await cmsService.updateService(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Service not found' });
   return res.json({ ok: true, item });
 });
@@ -768,14 +821,18 @@ app.delete('/api/cms/services/:id', requireAdminAuth, async (req: Request, res: 
 app.post('/api/cms/packages', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = PackageSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid package data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid package data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const item = await cmsService.createPackage(parsed.data, getActor(req));
   return res.json({ ok: true, item });
 });
 
 app.put('/api/cms/packages/:id', requireAdminAuth, async (req: Request, res: Response) => {
-  const item = await cmsService.updatePackage(req.params.id, req.body, getActor(req));
+  const patch = sanitizeNumericPatch(req.body || {}, ['price', 'order_index']);
+  const item = await cmsService.updatePackage(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Package not found' });
   return res.json({ ok: true, item });
 });
@@ -790,14 +847,18 @@ app.delete('/api/cms/packages/:id', requireAdminAuth, async (req: Request, res: 
 app.post('/api/cms/faqs', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = FaqSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid FAQ data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid FAQ data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const item = await cmsService.createFaq(parsed.data, getActor(req));
   return res.json({ ok: true, item });
 });
 
 app.put('/api/cms/faqs/:id', requireAdminAuth, async (req: Request, res: Response) => {
-  const item = await cmsService.updateFaq(req.params.id, req.body, getActor(req));
+  const patch = sanitizeNumericPatch(req.body || {}, ['order_index']);
+  const item = await cmsService.updateFaq(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'FAQ not found' });
   return res.json({ ok: true, item });
 });
@@ -812,14 +873,18 @@ app.delete('/api/cms/faqs/:id', requireAdminAuth, async (req: Request, res: Resp
 app.post('/api/cms/testimonials', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = TestimonialSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid testimonial data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid testimonial data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const item = await cmsService.createTestimonial(parsed.data, getActor(req));
   return res.json({ ok: true, item });
 });
 
 app.put('/api/cms/testimonials/:id', requireAdminAuth, async (req: Request, res: Response) => {
-  const item = await cmsService.updateTestimonial(req.params.id, req.body, getActor(req));
+  const patch = sanitizeNumericPatch(req.body || {}, ['rating', 'order_index']);
+  const item = await cmsService.updateTestimonial(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Testimonial not found' });
   return res.json({ ok: true, item });
 });
@@ -842,7 +907,10 @@ app.put('/api/cms/enquiries/:id/status', requireAdminAuth, async (req: Request, 
 app.post('/api/cms/bookings', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = BookingSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid booking data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid booking data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   const booking = await cmsService.createBooking(parsed.data, getActor(req));
   return res.json({ ok: true, booking });
@@ -864,7 +932,10 @@ app.delete('/api/cms/bookings/:id', requireAdminAuth, async (req: Request, res: 
 app.post('/api/cms/media', requireAdminAuth, async (req: Request, res: Response) => {
   const parsed = MediaAssetSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid media asset data.', details: parsed.error.issues });
+    return res.status(400).json({
+      error: formatZodError('Invalid media asset data', parsed.error.issues),
+      details: parsed.error.issues,
+    });
   }
   try {
     const asset = await cmsService.registerMediaAsset(parsed.data, getActor(req));
@@ -979,7 +1050,7 @@ app.post('/api/cms/revisions/:id/rollback', requireAdminAuth, async (req: Reques
   return res.json({ ok: true, entity: result.entity, state: cmsService.getAdminState() });
 });
 
-app.post('/api/cms/revalidate', requireAdminAuth, (req: Request, res: Response) => {
+app.post('/api/cms/revalidate', requireAdminAuth, async (req: Request, res: Response) => {
   cmsService.invalidatePublicCache();
   cmsService.recordAuditAndRevision({
     actor: getActor(req),
@@ -988,6 +1059,7 @@ app.post('/api/cms/revalidate', requireAdminAuth, (req: Request, res: Response) 
     recordId: 'global-public-cache',
     summary: 'Public edge cache manually revalidated by administrator',
   });
+  await cmsService.flushCloudPersistence();
   return res.json({ ok: true, revalidatedAt: new Date().toISOString() });
 });
 
@@ -999,6 +1071,12 @@ app.post('/api/cms/reset-defaults', requireAdminAuth, async (req: Request, res: 
 // Global Express JSON error handler for API routes
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   if (req.path.startsWith('/api/')) {
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      return res.status(413).json({
+        ok: false,
+        error: 'Upload or request is too large. Please choose a smaller image or compress it first.',
+      });
+    }
     console.error(`API error on ${req.method} ${req.path}:`, err?.message || err);
     return res.status(err?.status || 500).json({
       ok: false,

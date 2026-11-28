@@ -98,8 +98,9 @@ export function getSupabaseDiagnostics(): SupabaseDiagnostics {
   };
 }
 
-const SUPABASE_FETCH_TIMEOUT_MS = 2500;
-const SUPABASE_COOLDOWN_MS = 30_000;
+const SUPABASE_REST_TIMEOUT_MS = 8_000;
+const SUPABASE_STORAGE_TIMEOUT_MS = 20_000;
+const SUPABASE_COOLDOWN_MS = 5_000;
 let supabaseBackoffUntil = 0;
 
 export function resetSupabaseCircuitBreaker(): void {
@@ -111,8 +112,21 @@ const timedSupabaseFetch: typeof fetch = async (input, init) => {
     throw new Error('Supabase origin temporarily unavailable (cooldown active)');
   }
 
+  const requestUrl =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+      ? input.toString()
+      : input.url;
+  const isStorageRequest = requestUrl.includes('/storage/v1/');
+  const timeoutMs = isStorageRequest ? SUPABASE_STORAGE_TIMEOUT_MS : SUPABASE_REST_TIMEOUT_MS;
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), SUPABASE_FETCH_TIMEOUT_MS);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
 
   const externalSignal = init?.signal;
   const onExternalAbort = () => controller.abort();
@@ -134,7 +148,10 @@ const timedSupabaseFetch: typeof fetch = async (input, init) => {
     }
     return response;
   } catch (err) {
-    supabaseBackoffUntil = Date.now() + SUPABASE_COOLDOWN_MS;
+    // Only engage brief cooldown on real connectivity errors (not slow large storage uploads)
+    if (!isStorageRequest || !timedOut) {
+      supabaseBackoffUntil = Date.now() + SUPABASE_COOLDOWN_MS;
+    }
     throw err;
   } finally {
     clearTimeout(timeout);
