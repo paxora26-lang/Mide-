@@ -561,3 +561,46 @@ export function shouldShowEntryPopup(params: {
   const cooldownMs = params.cooldownMs ?? POPUP_COOLDOWN_MS;
   return nowMs - parsedMs >= cooldownMs;
 }
+
+export const MAX_PROJECT_GALLERY_IMAGES = 200;
+
+/**
+ * Parses one or many image URLs pasted into the Selected Work gallery uploader
+ * (separated by newlines, commas, or spaces) and returns clean non-empty entries.
+ */
+export function parseBulkImageUrls(rawInput: string): string[] {
+  if (!rawInput || !rawInput.trim()) return [];
+  const lines = rawInput
+    .split(/[\r\n]+/)
+    .flatMap((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return [];
+      // Preserve data:image/...;base64,... URLs intact (they contain a comma)
+      if (trimmed.startsWith('data:image/')) return [trimmed];
+      return trimmed.split(',').map((part) => part.trim());
+    })
+    .filter(Boolean);
+
+  return lines.filter(
+    (entry) =>
+      entry.startsWith('http://') ||
+      entry.startsWith('https://') ||
+      entry.startsWith('/') ||
+      entry.startsWith('data:image/')
+  );
+}
+
+/**
+ * Appends incoming photographs into an existing Selected Work gallery cleanly,
+ * preserving order and supporting at least 50+ (up to 200) photographs per project.
+ */
+export function mergeGalleryImages(
+  existing: string[] | undefined,
+  incoming: string[],
+  maxCount: number = MAX_PROJECT_GALLERY_IMAGES
+): string[] {
+  const base = Array.isArray(existing) ? existing.filter(Boolean) : [];
+  const additions = incoming.map((u) => (u || '').trim()).filter(Boolean);
+  if (additions.length === 0) return base.slice(0, maxCount);
+  return [...base, ...additions].slice(0, maxCount);
+}

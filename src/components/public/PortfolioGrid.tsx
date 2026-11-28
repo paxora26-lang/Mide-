@@ -235,9 +235,17 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
                       </h3>
                     </div>
 
-                    <span className="text-[11px] sm:text-xs font-medium text-[#747A70] tabular-nums shrink-0">
-                      {project.year}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0 text-[11px] sm:text-xs font-medium text-[#747A70] tabular-nums">
+                      {(() => {
+                        const totalPhotos = Array.from(
+                          new Set([project.cover_image, ...(project.gallery_images || [])].filter(Boolean))
+                        ).length;
+                        return totalPhotos > 1 ? (
+                          <span className="text-[#A9AEA4]">{totalPhotos} photos</span>
+                        ) : null;
+                      })()}
+                      <span>{project.year}</span>
+                    </div>
                   </div>
                 </article>
               ))}

@@ -23,6 +23,8 @@ import {
   resolveAppRoute,
   POPUP_COOLDOWN_MS,
   shouldShowEntryPopup,
+  parseBulkImageUrls,
+  mergeGalleryImages,
 } from './logic.js';
 import { PortfolioProjectSchema, SiteSettingsSchema, PackageSchema } from '../lib/schemas.js';
 import { INITIAL_CONTENT } from '../lib/initialData.js';
@@ -557,4 +559,56 @@ test('shouldShowEntryPopup only opens on initial visit or after 24 hours', () =>
     }),
     true
   );
+});
+
+test('Selected Work supports adding, validating, and persisting at least 50+ gallery photographs', async () => {
+  // 1. Parse 60 bulk-pasted URLs cleanly
+  const rawBulk = Array.from(
+    { length: 60 },
+    (_, i) => `https://cdn.example.com/selected-work/photo-${i + 1}.jpg`
+  ).join('\n');
+  const parsedUrls = parseBulkImageUrls(rawBulk);
+  assert.equal(parsedUrls.length, 60);
+
+  // 2. Merge into existing gallery without dropping items
+  const merged = mergeGalleryImages(['/uploads/existing-1.jpg'], parsedUrls);
+  assert.equal(merged.length, 61);
+  assert.equal(merged[0], '/uploads/existing-1.jpg');
+  assert.equal(merged[60], 'https://cdn.example.com/selected-work/photo-60.jpg');
+
+  // 3. PortfolioProjectSchema accepts 60+ gallery images cleanly
+  const schemaCheck = PortfolioProjectSchema.safeParse({
+    title: 'Grand Wedding Collection',
+    category: 'Weddings',
+    cover_image: merged[0],
+    gallery_images: merged,
+  });
+  assert.equal(schemaCheck.success, true);
+  if (schemaCheck.success) {
+    assert.equal(schemaCheck.data.gallery_images.length, 61);
+  }
+
+  // 4. CMSDataService persists all 61 gallery photographs cleanly
+  const tmpFile = path.join(os.tmpdir(), `cms-gallery50-test-${Date.now()}.json`);
+  try {
+    const svc = new CMSDataService(tmpFile);
+    const created = await svc.createPortfolioProject(
+      {
+        title: 'Grand Wedding Collection',
+        category: 'Weddings',
+        cover_image: merged[0],
+        gallery_images: merged,
+        published: true,
+      },
+      'test-admin'
+    );
+    assert.equal(created.gallery_images.length, 61);
+    const reloaded = new CMSDataService(tmpFile);
+    const found = reloaded.getPublishedContent().portfolio.find((p) => p.id === created.id);
+    assert.equal(found?.gallery_images.length, 61);
+  } finally {
+    if (fs.existsSync(tmpFile)) {
+      fs.unlinkSync(tmpFile);
+    }
+  }
 });

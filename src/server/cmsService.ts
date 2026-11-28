@@ -50,6 +50,7 @@ const DATA_DIR = IS_SERVERLESS_RUNTIME
   ? path.join(os.tmpdir(), 'midecoys-cms-data')
   : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'cms-store.json');
+export const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 
 /**
  * Rate Limiter for Public Form Submissions (Inquiries, Email Capture, Chat, Bookings)
@@ -1568,11 +1569,14 @@ export class CMSDataService {
     let resolvedMime = asset.mime_type || 'image/webp';
     let resolvedSize = asset.file_size_bytes || 52400;
     const isPrivate = asset.is_private ?? false;
-    const bucketName = isPrivate ? 'studio-private' : 'portfolio-public';
-    const rawPath = (asset.storage_path || `uploads/${Date.now()}.webp`).replace(
-      /^(portfolio-public|studio-private)\//,
-      ''
-    );
+    const { publicBucket, privateBucket } = getSupabaseDiagnostics();
+    const bucketName = isPrivate ? privateBucket : publicBucket;
+    const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const sanitizedBase = (asset.storage_path || `photo-${uniqueSuffix}.webp`)
+      .replace(/^(portfolio-public|studio-private)\//, '')
+      .replace(/[^a-zA-Z0-9._/-]/g, '-');
+    const parsedPath = path.posix.parse(sanitizedBase);
+    const rawPath = `${parsedPath.dir ? `${parsedPath.dir}/` : 'uploads/'}${parsedPath.name}-${uniqueSuffix}${parsedPath.ext || '.webp'}`;
 
     if (resolvedUrl.startsWith('data:')) {
       const match = resolvedUrl.match(/^data:([^;]+);base64,(.+)$/);
@@ -1588,19 +1592,50 @@ export class CMSDataService {
           throw new Error(`File size exceeds 10MB limit (${resolvedSize} bytes)`);
         }
 
+        let uploadedToCloud = false;
         if (this.isDefaultStore) {
           const sb = getSupabaseAdmin();
           if (sb) {
-            const { error } = await sb.storage.from(bucketName).upload(rawPath, buf, {
-              contentType: resolvedMime,
-              upsert: true,
-            });
-            if (!error && !isPrivate) {
-              const pub = sb.storage.from(bucketName).getPublicUrl(rawPath);
-              if (pub?.data?.publicUrl) {
-                resolvedUrl = pub.data.publicUrl;
+            try {
+              const { error } = await sb.storage.from(bucketName).upload(rawPath, buf, {
+                contentType: resolvedMime,
+                upsert: true,
+              });
+              if (!error && !isPrivate) {
+                const pub = sb.storage.from(bucketName).getPublicUrl(rawPath);
+                if (pub?.data?.publicUrl) {
+                  resolvedUrl = pub.data.publicUrl;
+                  uploadedToCloud = true;
+                }
               }
+            } catch {
+              // Fall back to local static file storage below
             }
+          }
+        }
+
+        // Persist uploaded image as a static file under /uploads/ when cloud storage is offline
+        // so 50-200+ gallery photos stay lightweight URLs instead of bloating cms-store.json.
+        if (!uploadedToCloud && !IS_SERVERLESS_RUNTIME) {
+          try {
+            if (!fs.existsSync(UPLOADS_DIR)) {
+              fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+            }
+            const extMap: Record<string, string> = {
+              'image/jpeg': '.jpg',
+              'image/jpg': '.jpg',
+              'image/png': '.png',
+              'image/webp': '.webp',
+              'image/avif': '.avif',
+              'image/gif': '.gif',
+              'image/svg+xml': '.svg',
+            };
+            const ext = extMap[resolvedMime] || parsedPath.ext || '.jpg';
+            const localFileName = `${parsedPath.name.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'photo'}-${uniqueSuffix}${ext}`;
+            fs.writeFileSync(path.join(UPLOADS_DIR, localFileName), buf);
+            resolvedUrl = `/uploads/${localFileName}`;
+          } catch {
+            // Keep data URL fallback if disk write is unavailable
           }
         }
       }
@@ -1614,7 +1649,7 @@ export class CMSDataService {
     }
 
     const newAsset: MediaAsset = {
-      id: asset.id || `asset-${Date.now()}`,
+      id: asset.id || `asset-${uniqueSuffix}`,
       storage_path: `${bucketName}/${rawPath}`,
       url: resolvedUrl,
       alt_text: asset.alt_text || 'Davi Arraes Studio Photography',

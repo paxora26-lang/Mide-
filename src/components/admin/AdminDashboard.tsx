@@ -14,7 +14,12 @@ import {
 import { AdminSidebar, AdminTab } from './AdminSidebar';
 import { AdminHeader } from './AdminHeader';
 import { EmptyState } from '../ui/EmptyState';
-import { paginateItems } from '../../utils/logic';
+import {
+  paginateItems,
+  parseBulkImageUrls,
+  mergeGalleryImages,
+  MAX_PROJECT_GALLERY_IMAGES,
+} from '../../utils/logic';
 import {
   Plus,
   Trash2,
@@ -237,6 +242,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [openProjectMenuId, setOpenProjectMenuId] = useState<string | null>(null);
   const [draggedPhotoIdx, setDraggedPhotoIdx] = useState<number | null>(null);
   const [newGalleryUrl, setNewGalleryUrl] = useState('');
+  const [bulkUrlsOpen, setBulkUrlsOpen] = useState(false);
+  const [bulkUrlsText, setBulkUrlsText] = useState('');
+  const [isGalleryDragging, setIsGalleryDragging] = useState(false);
+  const [galleryUploadProgress, setGalleryUploadProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
   const [quickNewCategoryName, setQuickNewCategoryName] = useState('');
   const [showQuickNewCategory, setShowQuickNewCategory] = useState(false);
 
@@ -640,32 +652,183 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setProjectDirty(true);
   };
 
-  // Image file upload helper
+  // Client-side image optimization for fast, high-res batch uploads (supports 50+ photos cleanly)
+  const readAndOptimizeImageFile = (file: File): Promise<{ dataUrl: string; width: number; height: number; mimeType: string; sizeBytes: number }> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+      reader.onload = () => {
+        const rawDataUrl = reader.result as string;
+        const isVectorOrAnimated =
+          file.type === 'image/svg+xml' || file.type === 'image/gif';
+        if (isVectorOrAnimated || typeof Image === 'undefined') {
+          resolve({
+            dataUrl: rawDataUrl,
+            width: 1600,
+            height: 1200,
+            mimeType: file.type || 'image/jpeg',
+            sizeBytes: file.size,
+          });
+          return;
+        }
+        const img = new Image();
+        img.onerror = () => {
+          resolve({
+            dataUrl: rawDataUrl,
+            width: 1600,
+            height: 1200,
+            mimeType: file.type || 'image/jpeg',
+            sizeBytes: file.size,
+          });
+        };
+        img.onload = () => {
+          const maxDim = 2000;
+          const naturalW = img.naturalWidth || 1600;
+          const naturalH = img.naturalHeight || 1200;
+          const needsResize = naturalW > maxDim || naturalH > maxDim || file.size > 1_200_000;
+          if (!needsResize) {
+            resolve({
+              dataUrl: rawDataUrl,
+              width: naturalW,
+              height: naturalH,
+              mimeType: file.type || 'image/jpeg',
+              sizeBytes: file.size,
+            });
+            return;
+          }
+          const scale = Math.min(1, maxDim / Math.max(naturalW, naturalH));
+          const targetW = Math.max(1, Math.round(naturalW * scale));
+          const targetH = Math.max(1, Math.round(naturalH * scale));
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = targetW;
+            canvas.height = targetH;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve({
+                dataUrl: rawDataUrl,
+                width: naturalW,
+                height: naturalH,
+                mimeType: file.type || 'image/jpeg',
+                sizeBytes: file.size,
+              });
+              return;
+            }
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            const targetMime = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
+            const compressed = canvas.toDataURL(targetMime, 0.85);
+            resolve({
+              dataUrl: compressed,
+              width: targetW,
+              height: targetH,
+              mimeType: targetMime,
+              sizeBytes: Math.round((compressed.length * 3) / 4),
+            });
+          } catch {
+            resolve({
+              dataUrl: rawDataUrl,
+              width: naturalW,
+              height: naturalH,
+              mimeType: file.type || 'image/jpeg',
+              sizeBytes: file.size,
+            });
+          }
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const uploadSingleImageFile = async (file: File): Promise<string> => {
+    const optimized = await readAndOptimizeImageFile(file);
+    try {
+      const asset = await registerMediaAsset({
+        storage_path: `uploads/${file.name}`,
+        url: optimized.dataUrl,
+        alt_text: file.name.replace(/\.[^.]+$/, ''),
+        width: optimized.width,
+        height: optimized.height,
+        file_size_bytes: optimized.sizeBytes,
+        mime_type: optimized.mimeType,
+        tags: ['uploaded', 'selected-work'],
+        folder: 'portfolio',
+      });
+      if (asset?.url) {
+        return asset.url;
+      }
+    } catch {
+      // Fallback to optimized data URL if server media registration fails
+    }
+    return optimized.dataUrl;
+  };
+
+  // Single image file upload helper
   const handleFileUploadToCallback = (
     file: File,
     onUploaded: (url: string) => void
   ) => {
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result as string;
-      onUploaded(dataUrl);
-      try {
-        await registerMediaAsset({
-          storage_path: `uploads/${file.name}`,
-          url: dataUrl,
-          alt_text: file.name.replace(/\.[^.]+$/, ''),
-          width: 1600,
-          height: 1200,
-          file_size_bytes: file.size,
-          mime_type: file.type || 'image/jpeg',
-          tags: ['uploaded'],
-          folder: 'studio',
-        });
-      } catch {
-        // immediate preview still works
+    uploadSingleImageFile(file)
+      .then((resolvedUrl) => onUploaded(resolvedUrl))
+      .catch(() => {
+        notify(`Could not upload ${file.name}`, 'error');
+      });
+  };
+
+  // Multi-file batch uploader for Selected Work galleries (supports 50-200+ photographs)
+  const handleBatchGalleryUpload = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) {
+      notify('Please select image files (JPG, PNG, WebP, AVIF).', 'error');
+      return;
+    }
+
+    const currentCount = (editingProject?.gallery_images || []).length;
+    const availableSlots = Math.max(0, MAX_PROJECT_GALLERY_IMAGES - currentCount);
+    if (availableSlots === 0) {
+      notify(`Gallery limit of ${MAX_PROJECT_GALLERY_IMAGES} photos reached for this project.`, 'error');
+      return;
+    }
+
+    const queue = files.slice(0, availableSlots);
+    setGalleryUploadProgress({ completed: 0, total: queue.length });
+
+    const uploadedUrls: string[] = new Array(queue.length);
+    let completed = 0;
+    let cursor = 0;
+    const concurrency = Math.min(4, queue.length);
+
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const idx = cursor++;
+        try {
+          uploadedUrls[idx] = await uploadSingleImageFile(queue[idx]);
+        } catch {
+          uploadedUrls[idx] = '';
+        } finally {
+          completed += 1;
+          setGalleryUploadProgress({ completed, total: queue.length });
+        }
       }
     };
-    reader.readAsDataURL(file);
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    const validUrls = uploadedUrls.filter(Boolean);
+
+    if (validUrls.length > 0) {
+      setEditingProject((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          gallery_images: mergeGalleryImages(prev.gallery_images, validUrls),
+        };
+      });
+      setProjectDirty(true);
+      notify(
+        `Added ${validUrls.length} photograph${validUrls.length === 1 ? '' : 's'} to Selected Work gallery`
+      );
+    }
+    setGalleryUploadProgress(null);
   };
 
   // Single Consistent Header Config (Phase 2)
@@ -4274,60 +4437,162 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           />
                         </div>
 
-                        {/* Gallery Photographs with Drag-and-Drop Reordering */}
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between">
-                            <label className="text-xs font-extrabold text-[#141519]">
-                              Gallery Photographs ({(editingProject.gallery_images || []).length}) —
-                              Drag to reorder
-                            </label>
-                            <label className="px-3 py-1.5 rounded-full bg-[#141519] text-white text-[11px] font-extrabold cursor-pointer flex items-center gap-1">
-                              <Upload className="w-3 h-3" />
-                              <span>Upload Photo</span>
-                              <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  if (file) {
-                                    handleFileUploadToCallback(file, (url) => {
-                                      setEditingProject({
-                                        ...editingProject,
-                                        gallery_images: [
-                                          ...(editingProject.gallery_images || []),
-                                          url,
-                                        ],
-                                      });
-                                      setProjectDirty(true);
-                                    });
-                                  }
-                                }}
-                              />
-                            </label>
+                        {/* Gallery Photographs with Multi-File Batch Upload (50+ Photos) & Drag-and-Drop Reordering */}
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <label className="text-xs font-extrabold text-[#141519] block">
+                                Gallery Photographs ({(editingProject.gallery_images || []).length} /{' '}
+                                {MAX_PROJECT_GALLERY_IMAGES}) — Drag to reorder
+                              </label>
+                              <p className="text-[11px] text-zinc-500">
+                                Supports 50+ photographs per Selected Work project (multi-select upload or bulk URL paste).
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <label className="px-3 py-1.5 rounded-full bg-[#141519] hover:bg-zinc-800 text-white text-[11px] font-extrabold cursor-pointer flex items-center gap-1.5 transition-colors">
+                                <Upload className="w-3 h-3" />
+                                <span>Upload Photos (Multi-Select)</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  multiple
+                                  data-testid="gallery-multi-upload-input"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    if (e.target.files && e.target.files.length > 0) {
+                                      void handleBatchGalleryUpload(e.target.files);
+                                      e.target.value = '';
+                                    }
+                                  }}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => setBulkUrlsOpen((prev) => !prev)}
+                                className="px-3 py-1.5 rounded-full bg-zinc-200 hover:bg-zinc-300 text-[#141519] text-[11px] font-extrabold cursor-pointer transition-colors"
+                              >
+                                {bulkUrlsOpen ? 'Hide Bulk URLs' : 'Bulk Paste URLs'}
+                              </button>
+                              {(editingProject.gallery_images || []).length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingProject((prev) =>
+                                      prev ? { ...prev, gallery_images: [] } : prev
+                                    );
+                                    setProjectDirty(true);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-extrabold cursor-pointer transition-colors"
+                                >
+                                  Clear All
+                                </button>
+                              )}
+                            </div>
                           </div>
 
+                          {/* Drag-and-Drop Multi-Photo Upload Zone */}
+                          <label
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              if (!isGalleryDragging) setIsGalleryDragging(true);
+                            }}
+                            onDragLeave={() => setIsGalleryDragging(false)}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              setIsGalleryDragging(false);
+                              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                                void handleBatchGalleryUpload(e.dataTransfer.files);
+                              }
+                            }}
+                            className={`flex flex-col items-center justify-center gap-1.5 px-4 py-4 rounded-2xl border-2 border-dashed cursor-pointer transition-colors text-center ${
+                              isGalleryDragging
+                                ? 'border-[#141519] bg-[#C5FF3D]/15'
+                                : 'border-zinc-300 bg-zinc-50 hover:border-zinc-400 hover:bg-zinc-100/70'
+                            }`}
+                          >
+                            <Upload className="w-4 h-4 text-zinc-600" />
+                            <span className="text-xs font-bold text-[#141519]">
+                              Drop 1 to 50+ photographs here, or click to select multiple files at once
+                            </span>
+                            <span className="text-[11px] text-zinc-500">
+                              JPG, PNG, WebP, AVIF · Automatically optimized for fast gallery loading
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              className="hidden"
+                              onChange={(e) => {
+                                if (e.target.files && e.target.files.length > 0) {
+                                  void handleBatchGalleryUpload(e.target.files);
+                                  e.target.value = '';
+                                }
+                              }}
+                            />
+                          </label>
+
+                          {galleryUploadProgress && (
+                            <div className="p-3 rounded-xl bg-zinc-900 text-white space-y-2">
+                              <div className="flex items-center justify-between text-xs font-bold">
+                                <span>
+                                  Uploading photographs ({galleryUploadProgress.completed} /{' '}
+                                  {galleryUploadProgress.total})...
+                                </span>
+                                <span className="text-[#C5FF3D] tabular-nums">
+                                  {Math.round(
+                                    (galleryUploadProgress.completed /
+                                      Math.max(1, galleryUploadProgress.total)) *
+                                      100
+                                  )}
+                                  %
+                                </span>
+                              </div>
+                              <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                                <div
+                                  className="h-full bg-[#C5FF3D] transition-all duration-150"
+                                  style={{
+                                    width: `${Math.round(
+                                      (galleryUploadProgress.completed /
+                                        Math.max(1, galleryUploadProgress.total)) *
+                                        100
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Single or Comma-Separated URL Quick Input */}
                           <div className="flex items-center gap-2">
                             <input
                               type="text"
                               value={newGalleryUrl}
                               onChange={(e) => setNewGalleryUrl(e.target.value)}
-                              placeholder="Or paste photograph URL..."
+                              placeholder="Or paste photograph URL(s)..."
                               className="flex-1 px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs"
                             />
                             <button
                               type="button"
                               onClick={() => {
-                                if (!newGalleryUrl.trim()) return;
-                                setEditingProject({
-                                  ...editingProject,
-                                  gallery_images: [
-                                    ...(editingProject.gallery_images || []),
-                                    newGalleryUrl.trim(),
-                                  ],
-                                });
+                                const parsed = parseBulkImageUrls(newGalleryUrl);
+                                if (parsed.length === 0) return;
+                                setEditingProject((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        gallery_images: mergeGalleryImages(
+                                          prev.gallery_images,
+                                          parsed
+                                        ),
+                                      }
+                                    : prev
+                                );
                                 setNewGalleryUrl('');
                                 setProjectDirty(true);
+                                notify(
+                                  `Added ${parsed.length} photo${parsed.length === 1 ? '' : 's'} to gallery`
+                                );
                               }}
                               className="px-3.5 py-2 rounded-xl bg-zinc-200 hover:bg-zinc-300 text-xs font-extrabold cursor-pointer"
                             >
@@ -4335,66 +4600,125 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </button>
                           </div>
 
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
-                            {(editingProject.gallery_images || []).map(
-                              (imgUrl: string, idx: number) => (
-                                <div
-                                  key={`${imgUrl}-${idx}`}
-                                  draggable
-                                  onDragStart={() => setDraggedPhotoIdx(idx)}
-                                  onDragOver={(e) => e.preventDefault()}
-                                  onDrop={() => handleProjectPhotoDrop(idx)}
-                                  className="group relative rounded-2xl overflow-hidden border border-zinc-200 bg-white aspect-4/3 cursor-grab active:cursor-grabbing"
+                          {/* Expandable Bulk Paste 50+ URLs Box */}
+                          {bulkUrlsOpen && (
+                            <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-200 space-y-2">
+                              <label className="text-[11px] font-bold text-zinc-700 block">
+                                Paste multiple image URLs (one per line or comma-separated — add 50+ at once)
+                              </label>
+                              <textarea
+                                rows={4}
+                                value={bulkUrlsText}
+                                onChange={(e) => setBulkUrlsText(e.target.value)}
+                                placeholder={'https://example.com/photo-1.jpg\nhttps://example.com/photo-2.jpg\nhttps://example.com/photo-3.jpg'}
+                                data-testid="gallery-bulk-urls-textarea"
+                                className="w-full px-3 py-2 rounded-xl bg-white border border-zinc-200 text-xs font-mono"
+                              />
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] text-zinc-500">
+                                  {parseBulkImageUrls(bulkUrlsText).length} valid URL(s) detected
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid="gallery-bulk-urls-add"
+                                  onClick={() => {
+                                    const parsed = parseBulkImageUrls(bulkUrlsText);
+                                    if (parsed.length === 0) {
+                                      notify('No valid image URLs found.', 'error');
+                                      return;
+                                    }
+                                    setEditingProject((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            gallery_images: mergeGalleryImages(
+                                              prev.gallery_images,
+                                              parsed
+                                            ),
+                                          }
+                                        : prev
+                                    );
+                                    setBulkUrlsText('');
+                                    setBulkUrlsOpen(false);
+                                    setProjectDirty(true);
+                                    notify(`Added ${parsed.length} photographs to gallery`);
+                                  }}
+                                  className="px-3.5 py-1.5 rounded-xl bg-[#141519] text-white text-xs font-extrabold cursor-pointer"
                                 >
-                                  <img
-                                    src={imgUrl}
-                                    alt={`Gallery ${idx + 1}`}
-                                    className="w-full h-full object-cover"
-                                  />
-                                  <div className="absolute inset-x-0 bottom-0 p-1.5 bg-black/70 flex items-center justify-between text-white">
-                                    <span className="text-[11px] font-bold px-1.5">
-                                      #{idx + 1}
-                                    </span>
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => handleMoveProjectPhoto(idx, -1)}
-                                        disabled={idx === 0}
-                                        className="p-1 hover:bg-white/20 rounded disabled:opacity-30 cursor-pointer"
-                                      >
-                                        <ChevronLeft className="w-3 h-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleMoveProjectPhoto(idx, 1)}
-                                        disabled={
-                                          idx === (editingProject.gallery_images || []).length - 1
-                                        }
-                                        className="p-1 hover:bg-white/20 rounded disabled:opacity-30 cursor-pointer"
-                                      >
-                                        <ChevronRight className="w-3 h-3" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const next = (editingProject.gallery_images || []).filter(
-                                            (_: string, i: number) => i !== idx
-                                          );
-                                          setEditingProject({
-                                            ...editingProject,
-                                            gallery_images: next,
-                                          });
-                                          setProjectDirty(true);
-                                        }}
-                                        className="p-1 hover:bg-rose-500 rounded cursor-pointer"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                      </button>
+                                  Add All URLs
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Scrollable 4-Column Thumbnail Grid for 50-200+ Photos */}
+                          <div className="max-h-[420px] overflow-y-auto pr-1">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 pt-1">
+                              {(editingProject.gallery_images || []).map(
+                                (imgUrl: string, idx: number) => (
+                                  <div
+                                    key={`${idx}-${imgUrl.slice(-24)}`}
+                                    draggable
+                                    onDragStart={() => setDraggedPhotoIdx(idx)}
+                                    onDragOver={(e) => e.preventDefault()}
+                                    onDrop={() => handleProjectPhotoDrop(idx)}
+                                    className="group relative rounded-xl overflow-hidden border border-zinc-200 bg-white aspect-4/3 cursor-grab active:cursor-grabbing"
+                                  >
+                                    <img
+                                      src={imgUrl}
+                                      alt={`Gallery ${idx + 1}`}
+                                      loading="lazy"
+                                      decoding="async"
+                                      className="w-full h-full object-cover"
+                                    />
+                                    <div className="absolute inset-x-0 bottom-0 p-1 bg-black/75 flex items-center justify-between text-white">
+                                      <span className="text-[10px] font-bold px-1 tabular-nums">
+                                        #{idx + 1}
+                                      </span>
+                                      <div className="flex items-center gap-0.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMoveProjectPhoto(idx, -1)}
+                                          disabled={idx === 0}
+                                          aria-label={`Move photo ${idx + 1} left`}
+                                          className="p-1 hover:bg-white/20 rounded disabled:opacity-30 cursor-pointer"
+                                        >
+                                          <ChevronLeft className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMoveProjectPhoto(idx, 1)}
+                                          disabled={
+                                            idx === (editingProject.gallery_images || []).length - 1
+                                          }
+                                          aria-label={`Move photo ${idx + 1} right`}
+                                          className="p-1 hover:bg-white/20 rounded disabled:opacity-30 cursor-pointer"
+                                        >
+                                          <ChevronRight className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          aria-label={`Remove photo ${idx + 1}`}
+                                          onClick={() => {
+                                            setEditingProject((prev) => {
+                                              if (!prev) return prev;
+                                              const next = (prev.gallery_images || []).filter(
+                                                (_: string, i: number) => i !== idx
+                                              );
+                                              return { ...prev, gallery_images: next };
+                                            });
+                                            setProjectDirty(true);
+                                          }}
+                                          className="p-1 hover:bg-rose-500 rounded cursor-pointer"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                        </button>
+                                      </div>
                                     </div>
                                   </div>
-                                </div>
-                              )
-                            )}
+                                )
+                              )}
+                            </div>
                           </div>
                         </div>
 
@@ -4573,17 +4897,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </p>
                           </div>
                           {(editingProject.gallery_images || []).length > 0 && (
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2">
-                              {(editingProject.gallery_images || [])
-                                .slice(0, 4)
-                                .map((img: string, i: number) => (
-                                  <img
-                                    key={i}
-                                    src={img}
-                                    alt=""
-                                    className="w-full aspect-square object-cover rounded-xl"
-                                  />
-                                ))}
+                            <div className="space-y-2 pt-2">
+                              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                                <span>Gallery Preview</span>
+                                <span className="text-[#C5FF3D] font-bold tabular-nums">
+                                  {(editingProject.gallery_images || []).length} photos
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-4 gap-2">
+                                {(editingProject.gallery_images || [])
+                                  .slice(0, 7)
+                                  .map((img: string, i: number) => (
+                                    <img
+                                      key={i}
+                                      src={img}
+                                      alt=""
+                                      loading="lazy"
+                                      className="w-full aspect-square object-cover rounded-xl"
+                                    />
+                                  ))}
+                                {(editingProject.gallery_images || []).length > 7 && (
+                                  <div className="w-full aspect-square rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-xs font-extrabold text-[#C5FF3D] tabular-nums">
+                                    +{(editingProject.gallery_images || []).length - 7}
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           )}
                         </div>

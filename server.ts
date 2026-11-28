@@ -6,7 +6,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { isTokenValid } from './src/utils/logic.js';
-import { cmsService, checkRateLimit } from './src/server/cmsService.js';
+import { cmsService, checkRateLimit, UPLOADS_DIR } from './src/server/cmsService.js';
 import {
   PublicInquirySchema,
   EmailCaptureSchema,
@@ -35,8 +35,15 @@ const PORT = process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const ADMIN_MASTER_KEY = process.env.ADMIN_MASTER_KEY || 'lumen-superadmin-2026';
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '25mb' }));
 app.use(cookieParser());
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    maxAge: '30d',
+    etag: true,
+  })
+);
 
 const IS_SERVERLESS = Boolean(
   process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL

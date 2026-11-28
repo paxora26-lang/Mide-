@@ -166,12 +166,18 @@ export const PortfolioSlugPage: React.FC<PortfolioSlugPageProps> = ({
         </div>
 
         {/* Gallery of Images */}
-        {currentProject.gallery_images && currentProject.gallery_images.length > 1 && (
+        {currentProject.gallery_images && currentProject.gallery_images.length > 0 && (
           <div className="pt-12 space-y-6 border-t border-white/8">
-            <h3 className="text-2xl font-semibold font-display text-[#F6F7F3]">
-              Image Gallery
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-2xl font-semibold font-display text-[#F6F7F3]">
+                Image Gallery
+              </h3>
+              <span className="text-xs font-medium text-[#A9AEA4] tabular-nums">
+                {currentProject.gallery_images.length} photograph
+                {currentProject.gallery_images.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
               {currentProject.gallery_images.map((img, idx) => (
                 <div
                   key={idx}

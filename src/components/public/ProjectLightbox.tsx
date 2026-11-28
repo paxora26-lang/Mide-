@@ -13,6 +13,7 @@ import {
   Minimize2,
   ArrowLeft,
   ArrowRight,
+  LayoutGrid,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Button } from '../ui/Button';
@@ -38,10 +39,12 @@ export const ProjectLightbox: React.FC<ProjectLightboxProps> = ({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isFullscreenPhoto, setIsFullscreenPhoto] = useState(false);
+  const [showContactSheet, setShowContactSheet] = useState(false);
 
   const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
   const pinchDistanceRef = useRef<number | null>(null);
   const lastTapRef = useRef<number>(0);
+  const activeThumbRef = useRef<HTMLButtonElement | null>(null);
 
   const images = useMemo(() => {
     if (!project) return [];
@@ -69,11 +72,19 @@ export const ProjectLightbox: React.FC<ProjectLightboxProps> = ({
     setZoom(1);
     setPan({ x: 0, y: 0 });
     setIsFullscreenPhoto(false);
+    setShowContactSheet(false);
   }, [project?.id]);
 
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
+    if (activeThumbRef.current && typeof activeThumbRef.current.scrollIntoView === 'function') {
+      activeThumbRef.current.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }
   }, [activeIndex]);
 
   useEffect(() => {
@@ -222,6 +233,23 @@ export const ProjectLightbox: React.FC<ProjectLightboxProps> = ({
               </div>
 
               <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                {images.length > 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowContactSheet((prev) => !prev)}
+                    aria-label={showContactSheet ? 'Return to single photo view' : `View all ${images.length} photos in grid`}
+                    title={showContactSheet ? 'Single photo view' : `All ${images.length} photos`}
+                    className={`h-11 sm:h-10 px-3 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                      showContactSheet
+                        ? 'bg-[#C5FF3D] text-[#090A08]'
+                        : 'text-[#A0A49B] hover:text-[#F6F7F3] hover:bg-white/10'
+                    }`}
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                    <span className="hidden sm:inline tabular-nums">All ({images.length})</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleToggleZoom}
@@ -349,29 +377,76 @@ export const ProjectLightbox: React.FC<ProjectLightboxProps> = ({
                   </span>
                 </div>
 
-                {/* Thumbnail Strip */}
-                {images.length > 1 && (
-                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                    {images.map((imgUrl, idx) => (
+                {/* Contact Sheet Grid View for Browsing 50+ Photographs */}
+                {showContactSheet && images.length > 1 ? (
+                  <div className="space-y-3 pt-1">
+                    <div className="flex items-center justify-between text-xs text-[#A9AEA4]">
+                      <span>Select any photograph ({images.length} total)</span>
                       <button
-                        key={idx}
                         type="button"
-                        onClick={() => setActiveIndex(idx)}
-                        aria-label={`View thumbnail ${idx + 1}`}
-                        className={`relative w-16 h-12 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
-                          activeIndex === idx
-                            ? 'border-[#C5FF3D] scale-105'
-                            : 'border-transparent opacity-60 hover:opacity-100'
-                        }`}
+                        onClick={() => setShowContactSheet(false)}
+                        className="text-[#C5FF3D] font-semibold hover:underline cursor-pointer"
                       >
-                        <img
-                          src={imgUrl}
-                          alt={`Thumbnail ${idx + 1}`}
-                          className="w-full h-full object-cover"
-                        />
+                        Close grid
                       </button>
-                    ))}
+                    </div>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 max-h-[46dvh] overflow-y-auto pr-1">
+                      {images.map((imgUrl, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setActiveIndex(idx);
+                            setShowContactSheet(false);
+                          }}
+                          aria-label={`Open photograph ${idx + 1}`}
+                          className={`relative aspect-[4/3] rounded-xl overflow-hidden border-2 transition-all cursor-pointer ${
+                            activeIndex === idx
+                              ? 'border-[#C5FF3D]'
+                              : 'border-transparent opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={`Photograph ${idx + 1}`}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-semibold text-white tabular-nums">
+                            {idx + 1}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
+                ) : (
+                  images.length > 1 && (
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                      {images.map((imgUrl, idx) => (
+                        <button
+                          key={idx}
+                          ref={activeIndex === idx ? activeThumbRef : null}
+                          type="button"
+                          onClick={() => setActiveIndex(idx)}
+                          aria-label={`View thumbnail ${idx + 1}`}
+                          className={`relative w-16 h-12 rounded-xl overflow-hidden border-2 transition-all shrink-0 cursor-pointer ${
+                            activeIndex === idx
+                              ? 'border-[#C5FF3D] scale-105'
+                              : 'border-transparent opacity-60 hover:opacity-100'
+                          }`}
+                        >
+                          <img
+                            src={imgUrl}
+                            alt={`Thumbnail ${idx + 1}`}
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  )
                 )}
               </div>
 
