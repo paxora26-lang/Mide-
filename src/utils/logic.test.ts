@@ -28,6 +28,10 @@ import {
   resolveBrandVisuals,
   resolveStudioWhatsAppNumber,
   resolveStudioWhatsAppDisplay,
+  stripPrivateAdminFields,
+  serializePublicSnapshotForCache,
+  parseCachedPublicSnapshot,
+  mergePublicSnapshotWithDefaults,
 } from './logic.js';
 import { PortfolioProjectSchema, SiteSettingsSchema, PackageSchema } from '../lib/schemas.js';
 import { INITIAL_CONTENT } from '../lib/initialData.js';
@@ -800,4 +804,54 @@ test('normalizeSettingsPatch allows clearing and re-adding text & WhatsApp field
   assert.equal(readded.about_headline, 'Fresh Brand Story');
   assert.equal(readded.footer_tagline, 'Fresh Footer Copy');
 });
+
+test('Public CMS snapshot cache round-trips saved text/images, strips private admin data, and preserves cleared fields', () => {
+  const liveState = {
+    ...INITIAL_CONTENT,
+    settings: {
+      ...INITIAL_CONTENT.settings,
+      hero_headline_prefix: 'Midecoys Live Studio',
+      hero_image_url: 'https://cdn.example.com/live-hero.jpg',
+      about_headline: '',
+    },
+    portfolio: [
+      {
+        ...INITIAL_CONTENT.portfolio[0],
+        id: 'live-proj-1',
+        title: 'Saved Client Editorial',
+        cover_image: 'https://cdn.example.com/saved-cover.jpg',
+      },
+    ],
+    enquiries: [{ id: 'enq-secret', client_name: 'Private Client' }],
+    crmLeads: [{ id: 'lead-secret', email: 'vip@example.com' }],
+    subscribers: [{ id: 'sub-secret', email: 'sub@example.com' }],
+    auditLogs: [{ id: 'audit-secret', action: 'UPDATE' }],
+  };
+
+  // 1. Private admin collections must never be included in the client display snapshot
+  const stripped = stripPrivateAdminFields(liveState);
+  assert.equal(stripped.enquiries, undefined);
+  assert.equal(stripped.crmLeads, undefined);
+  assert.equal(stripped.subscribers, undefined);
+  assert.equal(stripped.auditLogs, undefined);
+  assert.equal(stripped.settings.hero_headline_prefix, 'Midecoys Live Studio');
+
+  // 2. Round-trip serialization & merge preserves saved values and explicitly cleared strings
+  const raw = serializePublicSnapshotForCache(liveState);
+  const parsed = parseCachedPublicSnapshot(raw);
+  assert.ok(parsed);
+  const hydrated = mergePublicSnapshotWithDefaults(INITIAL_CONTENT, parsed);
+  assert.equal(hydrated.settings.hero_headline_prefix, 'Midecoys Live Studio');
+  assert.equal(hydrated.settings.hero_image_url, 'https://cdn.example.com/live-hero.jpg');
+  assert.equal(hydrated.settings.about_headline, '');
+  assert.equal(hydrated.portfolio.length, 1);
+  assert.equal(hydrated.portfolio[0].title, 'Saved Client Editorial');
+
+  // 3. Corrupted or mismatched snapshot payloads fail safely to null
+  assert.equal(parseCachedPublicSnapshot(null), null);
+  assert.equal(parseCachedPublicSnapshot('not-json{'), null);
+  assert.equal(parseCachedPublicSnapshot(JSON.stringify({ _snapshotVersion: 999, settings: {}, portfolio: [] })), null);
+  assert.equal(parseCachedPublicSnapshot(JSON.stringify({ _snapshotVersion: 1, settings: {} })), null);
+});
+
 

@@ -22,6 +22,45 @@ import {
   PhotographyInterest,
 } from '../types/database';
 import { INITIAL_CONTENT } from '../lib/initialData';
+import {
+  CMS_PUBLIC_SNAPSHOT_KEY,
+  serializePublicSnapshotForCache,
+  parseCachedPublicSnapshot,
+  mergePublicSnapshotWithDefaults,
+} from '../utils/logic';
+
+declare global {
+  interface Window {
+    __MIDECOYS_CONTENT_PROMISE__?: Promise<any> | null;
+  }
+}
+
+function isAdminLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  return /^\/cmssuperadmin2026(?:\/|$)/i.test(window.location.pathname || '/');
+}
+
+function readWarmPublicSnapshot(): CMSContentState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CMS_PUBLIC_SNAPSHOT_KEY);
+    const parsed = parseCachedPublicSnapshot(raw);
+    if (!parsed) return null;
+    return mergePublicSnapshotWithDefaults(INITIAL_CONTENT, parsed);
+  } catch {
+    return null;
+  }
+}
+
+function writeWarmPublicSnapshot(state: CMSContentState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serialized = serializePublicSnapshotForCache(state);
+    window.localStorage.setItem(CMS_PUBLIC_SNAPSHOT_KEY, serialized);
+  } catch {
+    // Ignore Safari Private Browsing or storage quota limits gracefully
+  }
+}
 
 export interface SupabaseDiagnostics {
   urlConfigured: boolean;
@@ -76,6 +115,7 @@ interface CMSContextType {
   persistence: PersistenceStatus | null;
   metrics: PlatformMetrics | null;
   loading: boolean;
+  hydrated: boolean;
   error: string | null;
   getLastError: () => string | null;
   checkSupabaseHealth: () => Promise<any>;
@@ -162,15 +202,25 @@ interface CMSContextType {
 const CMSContext = createContext<CMSContextType | undefined>(undefined);
 
 export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [content, setContent] = useState<CMSContentState>(INITIAL_CONTENT);
+  const initialWarmSnapshotRef = useRef<CMSContentState | null | undefined>(undefined);
+  if (initialWarmSnapshotRef.current === undefined) {
+    initialWarmSnapshotRef.current = readWarmPublicSnapshot();
+  }
+  const hasWarmSnapshot = Boolean(initialWarmSnapshotRef.current);
+
+  const [content, setContent] = useState<CMSContentState>(
+    () => initialWarmSnapshotRef.current || INITIAL_CONTENT
+  );
   const [diagnostics, setDiagnostics] = useState<SupabaseDiagnostics | null>(null);
   const [persistence, setPersistence] = useState<PersistenceStatus | null>(null);
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(() => !hasWarmSnapshot);
+  const [hydrated, setHydrated] = useState<boolean>(() => hasWarmSnapshot);
   const [error, setError] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [adminUser, setAdminUser] = useState<{ email: string; role: string } | null>(null);
   const hasLoadedRef = useRef<boolean>(false);
+  const hasWarmSnapshotRef = useRef<boolean>(hasWarmSnapshot);
   const isAuthenticatedRef = useRef<boolean>(false);
   const lastVisibilitySyncRef = useRef<number>(0);
   const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -267,14 +317,105 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return false;
   }, [authedFetch]);
 
+  const applyIncomingData = useCallback((data: any) => {
+    if (data.diagnostics) {
+      setDiagnostics(data.diagnostics);
+    }
+    if (data.persistence) {
+      setPersistence(data.persistence);
+    }
+    if (data.metrics) {
+      setMetrics(data.metrics);
+    }
+    setContent((prev) => {
+      const next: CMSContentState = {
+        ...prev,
+        ...data,
+        settings: data.settings ? { ...INITIAL_CONTENT.settings, ...data.settings } : prev.settings,
+        theme: data.theme ? { ...INITIAL_CONTENT.theme, ...data.theme } : prev.theme,
+        categories: Array.isArray(data.categories) ? data.categories : prev.categories,
+        portfolio: Array.isArray(data.portfolio) ? data.portfolio : prev.portfolio,
+        services: Array.isArray(data.services) ? data.services : prev.services,
+        packages: Array.isArray(data.packages) ? data.packages : prev.packages,
+        faqs: Array.isArray(data.faqs) ? data.faqs : prev.faqs,
+        testimonials: Array.isArray(data.testimonials) ? data.testimonials : prev.testimonials,
+        navigation: Array.isArray(data.navigation) ? data.navigation : prev.navigation,
+        processSteps: Array.isArray(data.processSteps) ? data.processSteps : prev.processSteps,
+        statistics: Array.isArray(data.statistics) ? data.statistics : prev.statistics,
+        mediaAssets: Array.isArray(data.mediaAssets) ? data.mediaAssets : prev.mediaAssets,
+        pages: Array.isArray(data.pages) ? data.pages : prev.pages,
+        pageSections: Array.isArray(data.pageSections) ? data.pageSections : prev.pageSections,
+        enquiries: Array.isArray(data.enquiries) ? data.enquiries : prev.enquiries,
+        bookings: Array.isArray(data.bookings) ? data.bookings : prev.bookings,
+        subscribers: Array.isArray(data.subscribers) ? data.subscribers : prev.subscribers,
+        emailLogs: Array.isArray(data.emailLogs) ? data.emailLogs : prev.emailLogs,
+        crmLeads: Array.isArray(data.crmLeads) ? data.crmLeads : prev.crmLeads,
+        chatConversations: Array.isArray(data.chatConversations)
+          ? data.chatConversations
+          : prev.chatConversations,
+        auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : prev.auditLogs,
+        revisions: Array.isArray(data.revisions) ? data.revisions : prev.revisions,
+      };
+      writeWarmPublicSnapshot(next);
+      return next;
+    });
+    setError(null);
+    hasLoadedRef.current = true;
+    hasWarmSnapshotRef.current = true;
+    setHydrated(true);
+  }, []);
+
   const refreshContent = useCallback(
     async (options?: { silent?: boolean; skipAuthCheck?: boolean }) => {
       const fetchVersion = ++stateVersionRef.current;
-      const shouldShowLoading = !hasLoadedRef.current && !options?.silent;
+      const shouldShowLoading =
+        !hasLoadedRef.current && !hasWarmSnapshotRef.current && !options?.silent;
       if (shouldShowLoading) {
         setLoading(true);
       }
       try {
+        const onAdminRoute = isAdminLocation();
+        const shouldUseAdminFlow = onAdminRoute || isAuthenticatedRef.current;
+
+        if (!shouldUseAdminFlow) {
+          // Public route: NEVER block content behind /api/auth/me waterfall.
+          // Consume the early <head> prefetch promise on initial load if available.
+          let data: any = null;
+          if (typeof window !== 'undefined' && window.__MIDECOYS_CONTENT_PROMISE__) {
+            const prefetchedPromise = window.__MIDECOYS_CONTENT_PROMISE__;
+            window.__MIDECOYS_CONTENT_PROMISE__ = null;
+            data = await prefetchedPromise;
+          }
+          if (!data) {
+            const res = await authedFetch(`/api/public/content?_ts=${Date.now()}`, {
+              cache: 'no-store',
+            });
+            if (res.ok) {
+              data = await res.json();
+            }
+          }
+
+          if (data) {
+            if (fetchVersion < stateVersionRef.current) {
+              return;
+            }
+            applyIncomingData(data);
+          } else if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
+            setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
+            setContent((prev) => prev || INITIAL_CONTENT);
+            setHydrated(true);
+          }
+
+          // If an admin session token exists locally, verify auth in background without delaying paint
+          const hasStoredToken =
+            typeof window !== 'undefined' &&
+            Boolean(window.localStorage.getItem('davi_admin_session_token'));
+          if (hasStoredToken && !options?.skipAuthCheck) {
+            void checkAuth();
+          }
+          return;
+        }
+
         const isAuth = options?.skipAuthCheck ? isAuthenticatedRef.current : await checkAuth();
         const baseEndpoint = isAuth ? '/api/cms/all' : '/api/public/content';
         const endpoint = `${baseEndpoint}?_ts=${Date.now()}`;
@@ -284,52 +425,18 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (fetchVersion < stateVersionRef.current) {
             return;
           }
-          if (data.diagnostics) {
-            setDiagnostics(data.diagnostics);
-          }
-          if (data.persistence) {
-            setPersistence(data.persistence);
-          }
-          if (data.metrics) {
-            setMetrics(data.metrics);
-          }
-          setContent((prev) => ({
-            ...prev,
-            ...data,
-            categories: Array.isArray(data.categories) ? data.categories : prev.categories,
-            portfolio: Array.isArray(data.portfolio) ? data.portfolio : prev.portfolio,
-            services: Array.isArray(data.services) ? data.services : prev.services,
-            packages: Array.isArray(data.packages) ? data.packages : prev.packages,
-            faqs: Array.isArray(data.faqs) ? data.faqs : prev.faqs,
-            testimonials: Array.isArray(data.testimonials) ? data.testimonials : prev.testimonials,
-            navigation: Array.isArray(data.navigation) ? data.navigation : prev.navigation,
-            processSteps: Array.isArray(data.processSteps) ? data.processSteps : prev.processSteps,
-            statistics: Array.isArray(data.statistics) ? data.statistics : prev.statistics,
-            mediaAssets: Array.isArray(data.mediaAssets) ? data.mediaAssets : prev.mediaAssets,
-            pages: Array.isArray(data.pages) ? data.pages : prev.pages,
-            pageSections: Array.isArray(data.pageSections) ? data.pageSections : prev.pageSections,
-            enquiries: Array.isArray(data.enquiries) ? data.enquiries : prev.enquiries,
-            bookings: Array.isArray(data.bookings) ? data.bookings : prev.bookings,
-            subscribers: Array.isArray(data.subscribers) ? data.subscribers : prev.subscribers,
-            emailLogs: Array.isArray(data.emailLogs) ? data.emailLogs : prev.emailLogs,
-            crmLeads: Array.isArray(data.crmLeads) ? data.crmLeads : prev.crmLeads,
-            chatConversations: Array.isArray(data.chatConversations)
-              ? data.chatConversations
-              : prev.chatConversations,
-            auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : prev.auditLogs,
-            revisions: Array.isArray(data.revisions) ? data.revisions : prev.revisions,
-          }));
-          setError(null);
-          hasLoadedRef.current = true;
-        } else if (!hasLoadedRef.current) {
+          applyIncomingData(data);
+        } else if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
           setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
           setContent((prev) => prev || INITIAL_CONTENT);
+          setHydrated(true);
         }
       } catch (err) {
         console.warn('Network issue fetching content, using active fallback state:', err);
-        if (!hasLoadedRef.current) {
+        if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
           setError('Connection issue while syncing studio data. Showing saved portfolio snapshot.');
           setContent((prev) => prev || INITIAL_CONTENT);
+          setHydrated(true);
         }
       } finally {
         if (shouldShowLoading) {
@@ -337,8 +444,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     },
-    [checkAuth, authedFetch]
+    [checkAuth, authedFetch, applyIncomingData]
   );
+
+  // Keep the local display snapshot immediately updated whenever live content changes
+  // (e.g., right after any CMS create/edit/delete operation) so refreshing shows new content at 0ms.
+  useEffect(() => {
+    if (hasLoadedRef.current) {
+      writeWarmPublicSnapshot(content);
+    }
+  }, [content]);
 
   const scheduleSilentSync = useCallback(() => {
     stateVersionRef.current += 1;
@@ -1497,6 +1612,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         persistence,
         metrics,
         loading,
+        hydrated,
         error,
         getLastError,
         checkSupabaseHealth,

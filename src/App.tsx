@@ -57,6 +57,8 @@ function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content
 function AppContent() {
   const {
     content,
+    loading,
+    hydrated,
     error: cmsError,
     refreshContent,
     isAuthenticated,
@@ -126,8 +128,16 @@ function AppContent() {
   const resolvedRoute = useMemo(() => resolveAppRoute(currentPath), [currentPath]);
   const isAdminRoute = resolvedRoute.type === 'admin';
 
+  // Ensure full admin state loads if navigating client-side into /cmssuperadmin2026
+  useEffect(() => {
+    if (isAdminRoute) {
+      void refreshContent();
+    }
+  }, [isAdminRoute, refreshContent]);
+
   // Sync dynamic document title, meta description & OpenGraph tags from CMS SEO + per-page settings
   useEffect(() => {
+    if (!hydrated) return;
     const isHome = resolvedRoute.type === 'home';
     const matchedPage = (publicContent.pages || []).find((p) => p.slug === currentPath);
     const title =
@@ -161,6 +171,7 @@ function AppContent() {
     content.settings?.brand_name,
     content.settings?.seo_title,
     content.settings?.seo_description,
+    hydrated,
     content.settings?.seo_og_image,
     content.settings?.og_image,
   ]);
@@ -217,6 +228,50 @@ function AppContent() {
       );
     }
     return <AdminDashboard onViewPublicSite={() => navigate('/')} />;
+  }
+
+  // On a brand-new device with no warm local snapshot yet, avoid flashing hardcoded
+  // placeholder copy or fallback SVGs while the prefetched live Supabase payload arrives.
+  if (!hydrated && loading) {
+    return (
+      <div
+        data-testid="studio-loading-skeleton"
+        aria-busy="true"
+        aria-label="Loading studio content"
+        className="min-h-dvh bg-[#090A08] text-[#F6F7F3] flex flex-col overflow-x-clip"
+      >
+        <div className="w-full border-b border-white/[0.06] h-16 sm:h-20">
+          <div className="studio-container h-full flex items-center justify-between">
+            <div className="h-5 w-36 rounded-md bg-white/[0.06] animate-pulse" />
+            <div className="hidden md:flex items-center gap-6">
+              <div className="h-3.5 w-14 rounded bg-white/[0.05] animate-pulse" />
+              <div className="h-3.5 w-16 rounded bg-white/[0.05] animate-pulse" />
+              <div className="h-3.5 w-16 rounded bg-white/[0.05] animate-pulse" />
+              <div className="h-3.5 w-14 rounded bg-white/[0.05] animate-pulse" />
+            </div>
+            <div className="h-9 w-28 rounded-full bg-white/[0.07] animate-pulse" />
+          </div>
+        </div>
+        <div className="studio-container flex-1 py-12 sm:py-20 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div className="lg:col-span-6 space-y-5">
+            <div className="h-3.5 w-40 rounded bg-[#C5FF3D]/15 animate-pulse" />
+            <div className="space-y-3">
+              <div className="h-10 sm:h-14 w-11/12 rounded-xl bg-white/[0.06] animate-pulse" />
+              <div className="h-10 sm:h-14 w-3/4 rounded-xl bg-white/[0.05] animate-pulse" />
+            </div>
+            <div className="h-4 w-5/6 rounded bg-white/[0.04] animate-pulse" />
+            <div className="h-4 w-2/3 rounded bg-white/[0.04] animate-pulse" />
+            <div className="flex gap-3 pt-4">
+              <div className="h-12 w-40 rounded-full bg-[#C5FF3D]/20 animate-pulse" />
+              <div className="h-12 w-36 rounded-full bg-white/[0.06] animate-pulse" />
+            </div>
+          </div>
+          <div className="lg:col-span-6">
+            <div className="aspect-[4/5] max-w-md mx-auto lg:ml-auto rounded-3xl bg-[#151813] border border-white/[0.06] animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   // Ordered enabled sections for Homepage from CMS Page Builder

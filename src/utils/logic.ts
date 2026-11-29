@@ -761,3 +761,101 @@ export function resolveBrandVisuals(settings?: {
     faviconUrl,
   };
 }
+
+export const CMS_PUBLIC_SNAPSHOT_KEY = 'midecoys_live_snapshot_v1';
+export const CMS_PUBLIC_SNAPSHOT_VERSION = 1;
+
+const PUBLIC_SNAPSHOT_KEYS = [
+  'settings',
+  'theme',
+  'navigation',
+  'pages',
+  'pageSections',
+  'categories',
+  'portfolio',
+  'services',
+  'packages',
+  'faqs',
+  'testimonials',
+  'processSteps',
+  'statistics',
+] as const;
+
+/**
+ * Extracts strictly public CMS fields for fast client display caching on refresh,
+ * stripping all private admin collections (enquiries, bookings, CRM leads, subscribers,
+ * chat conversations, email logs, audit logs, revisions, diagnostics).
+ */
+export function stripPrivateAdminFields(
+  state: Record<string, any> | null | undefined
+): Record<string, any> {
+  if (!state || typeof state !== 'object') return {};
+  const result: Record<string, any> = {
+    _snapshotVersion: CMS_PUBLIC_SNAPSHOT_VERSION,
+    _cachedAt: Date.now(),
+  };
+  for (const key of PUBLIC_SNAPSHOT_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(state, key) && state[key] !== undefined) {
+      result[key] = state[key];
+    }
+  }
+  return result;
+}
+
+/**
+ * Serializes the public portion of CMSContentState for instant zero-flash
+ * rendering on page refresh while live Supabase data revalidates.
+ */
+export function serializePublicSnapshotForCache(
+  state: Record<string, any> | null | undefined
+): string {
+  return JSON.stringify(stripPrivateAdminFields(state));
+}
+
+/**
+ * Safely parses a cached public CMS snapshot string from browser storage.
+ * Returns null if missing, malformed, wrong version, or missing required structure.
+ */
+export function parseCachedPublicSnapshot(
+  raw: string | null | undefined
+): Record<string, any> | null {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (parsed._snapshotVersion !== CMS_PUBLIC_SNAPSHOT_VERSION) return null;
+    if (!parsed.settings || typeof parsed.settings !== 'object' || Array.isArray(parsed.settings)) {
+      return null;
+    }
+    if (!Array.isArray(parsed.portfolio)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Merges a validated cached public snapshot on top of factory defaults so newly
+ * added schema keys exist while explicitly saved empty strings and empty arrays
+ * from Supabase are preserved verbatim.
+ */
+export function mergePublicSnapshotWithDefaults<
+  T extends { settings: Record<string, any>; theme: Record<string, any> }
+>(defaults: T, snapshot: Record<string, any> | null | undefined): T {
+  if (!snapshot || typeof snapshot !== 'object') return defaults;
+  const merged: Record<string, any> = { ...defaults };
+  for (const key of PUBLIC_SNAPSHOT_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(snapshot, key) || snapshot[key] === undefined) {
+      continue;
+    }
+    if (key === 'settings') {
+      merged.settings = { ...defaults.settings, ...(snapshot.settings || {}) };
+    } else if (key === 'theme') {
+      merged.theme = { ...defaults.theme, ...(snapshot.theme || {}) };
+    } else if (Array.isArray(snapshot[key])) {
+      merged[key] = snapshot[key];
+    }
+  }
+  return merged as T;
+}
+
