@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { SiteSettings } from '../../types/database';
 import { MagneticButton } from '../motion/MagneticButton';
+import { SectionCharacterHost } from '../motion/PeekCharacter';
 
 export interface GreenCtaBannerProps {
   settings: SiteSettings;
@@ -18,9 +19,11 @@ export const GreenCtaBanner: React.FC<GreenCtaBannerProps> = ({
     settings.cta_banner_button_text || settings.cta_banner_button_label || 'Book a Session Now';
 
   return (
-    <section className="py-8 sm:py-14 md:py-16 bg-[#090A08] border-b border-white/5">
+    <section className="py-8 sm:py-14 md:py-16 bg-[#090A08] border-b border-white/5 overflow-x-clip">
       <div className="studio-container">
-        <div className="relative rounded-2xl sm:rounded-[32px] bg-[#C5FF3D] text-[#090A08] overflow-hidden p-5 sm:p-12 lg:p-14 shadow-2xl">
+        <div className="relative isolate">
+          <SectionCharacterHost section="cta_banner" />
+          <div className="relative z-10 rounded-2xl sm:rounded-[32px] bg-[#C5FF3D] text-[#090A08] overflow-hidden p-5 sm:p-12 lg:p-14 shadow-2xl">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center relative z-10">
             {/* Left Content (8 cols) */}
             <div className="lg:col-span-8 space-y-3 sm:space-y-5">
@@ -77,6 +80,7 @@ export const GreenCtaBanner: React.FC<GreenCtaBannerProps> = ({
                 />
               </div>
             </div>
+          </div>
           </div>
         </div>
       </div>

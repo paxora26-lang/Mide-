@@ -3,6 +3,7 @@ import { SiteSettings, SiteStatistic } from '../../types/database';
 import { RevealText } from '../motion/RevealText';
 import { ParallaxImage } from '../motion/ParallaxImage';
 import { AnimatedCounter } from '../motion/AnimatedCounter';
+import { SectionCharacterHost } from '../motion/PeekCharacter';
 
 export interface AboutSectionProps {
   settings: SiteSettings;
@@ -13,12 +14,13 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
   const portraitSrc = settings.about_image_url || settings.studio_image_url;
 
   return (
-    <section id="about" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5">
+    <section id="about" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5 overflow-x-clip">
       <div className="studio-container space-y-10 sm:space-y-16 md:space-y-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-12 lg:gap-16 items-center">
           {/* Left: Studio Photograph with Integrated Editorial Caption & Experience Card */}
-          <div className="lg:col-span-5 relative">
-            <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden bg-[#151813] border border-white/10 aspect-[4/3.1] sm:aspect-[4/4.6] shadow-2xl">
+          <div className="lg:col-span-5 relative isolate">
+            <SectionCharacterHost section="about" />
+            <div className="relative z-10 rounded-2xl sm:rounded-3xl overflow-hidden bg-[#151813] border border-white/10 aspect-[4/3.1] sm:aspect-[4/4.6] shadow-2xl">
               <ParallaxImage
                 src={portraitSrc}
                 alt={`${settings.creator_name} in the photography studio`}
@@ -30,9 +32,9 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
 
               {/* Top-left studio location caption */}
               {settings.about_show_image_cards !== false &&
-                (settings.about_image_badge_text ?? 'STUDIO · RECIFE') && (
+                (settings.about_image_badge_text || '').trim() !== '' && (
                   <div className="absolute top-3 left-3 sm:top-4 sm:left-4 px-2.5 sm:px-3 py-1 rounded-full bg-[#090A08]/85 backdrop-blur-md text-[11px] sm:text-xs font-medium text-[#F6F7F3]/95 tracking-wide">
-                    {settings.about_image_badge_text || 'STUDIO · RECIFE'}
+                    {settings.about_image_badge_text}
                   </div>
                 )}
 
@@ -50,7 +52,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
                   </p>
                   <p className="text-[11px] sm:text-xs font-medium text-[#A9AEA4] leading-snug mt-1 sm:mt-1.5">
                     {settings.about_card_subtitle ||
-                      'years elevating brands in Recife and across Brazil'}
+                      'years crafting visual stories for brands and clients'}
                   </p>
                 </div>
               )}

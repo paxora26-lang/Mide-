@@ -114,6 +114,62 @@ export const SiteSettingsSchema = z.object({
   chat_owner_name: z.string().optional(),
   chat_business_hours: z.string().optional(),
   chat_owner_whatsapp: z.string().optional(),
+  // Interactive 3D Character Scroll Animations
+  character_animations: z
+    .object({
+      global_enabled: z.boolean().default(true),
+      characters: z
+        .array(
+          z.object({
+            id: z.string().trim().min(1),
+            name: z.string().trim().min(1),
+            image_url: z.string().trim().default(''),
+            fallback_image_url: z.string().optional(),
+            page: z
+              .enum(['all', 'home', 'about', 'portfolio', 'services', 'packages', 'contact'])
+              .default('all'),
+            section: z
+              .enum([
+                'hero',
+                'about',
+                'services',
+                'portfolio_featured',
+                'portfolio_edge',
+                'pricing',
+                'cta_banner',
+                'contact',
+              ])
+              .default('about'),
+            hiding_position: z
+              .enum(['top', 'top-left', 'top-right', 'left', 'right', 'bottom-right'])
+              .default('top-right'),
+            reveal_direction: z.enum(['up', 'down', 'left', 'right']).default('up'),
+            animation_type: z
+              .enum([
+                'peek-top',
+                'slide-side',
+                'tilt-observe',
+                'gentle-bounce',
+                'upper-reveal',
+                'hover-glide',
+              ])
+              .default('peek-top'),
+            size: z.coerce.number().min(56).max(200).default(108),
+            mobile_size: z.coerce.number().min(44).max(120).optional(),
+            speed: z.enum(['slow', 'normal', 'snappy']).default('normal'),
+            duration: z.coerce.number().min(0.25).max(2.2).default(0.76),
+            delay: z.coerce.number().min(0).max(1.2).default(0.12),
+            reveal_distance: z.coerce.number().min(20).max(140).default(60),
+            rotation: z.coerce.number().min(-35).max(35).default(6),
+            viewport_threshold: z.coerce.number().min(0.05).max(0.8).default(0.22),
+            enabled: z.boolean().default(true),
+            desktop_visible: z.boolean().default(true),
+            mobile_visible: z.boolean().default(true),
+          })
+        )
+        .default([]),
+    })
+    .optional(),
 }).partial();
 
 // 2. Theme Settings Schema
@@ -194,6 +250,8 @@ export const PortfolioCategorySchema = z.object({
   id: z.string().optional(),
   name: z.string().trim().min(1, 'Category name is required'),
   slug: z.string().trim().min(1, 'Category slug is required'),
+  description: z.string().optional().default(''),
+  cover_image: z.string().optional().default(''),
   sort_order: z.coerce.number().int().default(0),
   visibility: z.boolean().default(true),
 });

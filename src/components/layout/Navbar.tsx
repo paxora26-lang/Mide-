@@ -25,14 +25,14 @@ export interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
-  brandName = 'davi.arraes',
+  brandName = 'Midecoys Photography',
   logoUrl = '',
-  availabilityStatus = 'BOOKINGS OPEN · DEC',
+  availabilityStatus = 'BOOKINGS OPEN',
   showAvailability = false,
   ctaLabel = 'Request a Quote',
   guideLabel = 'Pricing Guide',
   showGuideButton = false,
-  contactWhatsapp = '(81) 90000-2418',
+  contactWhatsapp = '',
   navigationItems,
   currentPath,
   onNavigate,

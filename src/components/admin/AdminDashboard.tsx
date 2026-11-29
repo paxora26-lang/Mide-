@@ -14,6 +14,7 @@ import {
 } from '../../types/database';
 import { AdminSidebar, AdminTab } from './AdminSidebar';
 import { AdminHeader } from './AdminHeader';
+import { CharacterAnimationsPanel } from './CharacterAnimationsPanel';
 import { EmptyState } from '../ui/EmptyState';
 import {
   paginateItems,
@@ -48,6 +49,7 @@ import {
   CheckCircle2,
   Clock,
   RefreshCw,
+  Database,
 } from 'lucide-react';
 
 export interface AdminDashboardProps {
@@ -56,7 +58,7 @@ export interface AdminDashboardProps {
 }
 
 type WebsitePageKey = 'page-home' | 'page-about' | 'page-portfolio' | 'page-services' | 'page-packages' | 'page-contact';
-type SettingsSubTab = 'brand' | 'header_footer' | 'whatsapp' | 'seo' | 'theme';
+type SettingsSubTab = 'brand' | 'header_footer' | 'whatsapp' | 'seo' | 'theme' | 'characters';
 type CustomersSubTab = 'enquiries' | 'bookings' | 'crm' | 'subscribers';
 
 function slugify(input: string): string {
@@ -139,8 +141,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const {
     content,
+    persistence,
     loading,
     getLastError,
+    checkSupabaseHealth,
     logout,
     refreshContent,
     updateSettings,
@@ -204,6 +208,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Overview state
   const [overviewTimeRange, setOverviewTimeRange] = useState<'1W' | '1M' | '1Y' | 'ALL'>('1W');
   const [overviewPage, setOverviewPage] = useState(1);
+  const [testingSupabase, setTestingSupabase] = useState(false);
+  const [supabaseHealthNote, setSupabaseHealthNote] = useState<string | null>(null);
 
   // Phase 3 & 4: Pages & Two-Panel Section Editor state
   const [selectedWebsitePage, setSelectedWebsitePage] = useState<WebsitePageKey>('page-home');
@@ -226,8 +232,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     id?: string;
     name: string;
     slug: string;
+    description: string;
+    cover_image: string;
     visibility: boolean;
   } | null>(null);
+  const [uploadingCategoryCover, setUploadingCategoryCover] = useState(false);
   const [categoryError, setCategoryError] = useState<string | null>(null);
   const [deletingCategory, setDeletingCategory] = useState<PortfolioCategoryRecord | null>(null);
   const [reassignTargetCategory, setReassignTargetCategory] = useState<string>('');
@@ -540,6 +549,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       mode: 'create',
       name: '',
       slug: '',
+      description: '',
+      cover_image: '',
       visibility: true,
     });
   };
@@ -551,8 +562,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       id: cat.id,
       name: cat.name,
       slug: cat.slug,
+      description: cat.description || '',
+      cover_image: cat.cover_image || '',
       visibility: cat.visibility,
     });
+  };
+
+  const handleCategoryCoverUpload = async (file: File) => {
+    if (!editingCategoryModal) return;
+    setUploadingCategoryCover(true);
+    setCategoryError(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(file);
+      });
+      const asset = await registerMediaAsset({
+        url: dataUrl,
+        storage_path: `categories/${file.name}`,
+        alt_text: `${editingCategoryModal.name || 'Category'} cover image`,
+        mime_type: file.type || 'image/jpeg',
+        file_size_bytes: file.size,
+        folder: 'categories',
+        tags: ['category', 'cover'],
+        is_private: false,
+      });
+      if (!asset?.url) {
+        setCategoryError(getLastError() || 'Could not upload category cover image.');
+        return;
+      }
+      setEditingCategoryModal((prev) => (prev ? { ...prev, cover_image: asset.url } : prev));
+      notify('Category cover image uploaded');
+    } catch (err: any) {
+      setCategoryError(err?.message || 'Could not upload category cover image.');
+    } finally {
+      setUploadingCategoryCover(false);
+    }
+  };
+
+  const handleTestSupabaseConnection = async () => {
+    setTestingSupabase(true);
+    setSupabaseHealthNote(null);
+    try {
+      const res = await checkSupabaseHealth();
+      if (res?.connected) {
+        const msg = `Connected to Supabase (${res.persistence?.engine || 'cloud'})`;
+        setSupabaseHealthNote(msg);
+        notify(msg, 'success');
+      } else if (!res?.configured) {
+        const msg =
+          res?.persistence?.isServerless
+            ? 'Supabase keys are missing in Netlify Environment Variables.'
+            : 'Running in local persistent server mode (set SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY for cloud sync).';
+        setSupabaseHealthNote(msg);
+        notify(msg, res?.persistence?.isServerless ? 'error' : 'info');
+      } else {
+        const msg = res?.error || 'Supabase connection test failed.';
+        setSupabaseHealthNote(msg);
+        notify(msg, 'error');
+      }
+    } finally {
+      setTestingSupabase(false);
+    }
   };
 
   const handleSaveCategoryModal = async (e: React.FormEvent) => {
@@ -574,6 +647,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await createCategory({
         name: cleanName,
         slug: cleanSlug,
+        description: editingCategoryModal.description.trim(),
+        cover_image: editingCategoryModal.cover_image.trim(),
         visibility: editingCategoryModal.visibility,
       });
       if (!res.ok) {
@@ -585,6 +660,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await updateCategory(editingCategoryModal.id, {
         name: cleanName,
         slug: cleanSlug,
+        description: editingCategoryModal.description.trim(),
+        cover_image: editingCategoryModal.cover_image.trim(),
         visibility: editingCategoryModal.visibility,
       });
       if (!res.ok) {
@@ -744,7 +821,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       reader.onload = () => {
         const rawDataUrl = reader.result as string;
         const isVectorOrAnimated =
-          file.type === 'image/svg+xml' || file.type === 'image/gif';
+          file.type === 'image/svg+xml' ||
+          file.type === 'image/gif' ||
+          file.type === 'image/x-icon' ||
+          file.type === 'image/vnd.microsoft.icon';
         if (isVectorOrAnimated || typeof Image === 'undefined') {
           resolve({
             dataUrl: rawDataUrl,
@@ -1174,6 +1254,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                ========================================================= */}
             {activeTab === 'overview' && (
               <div className="lg:h-full flex flex-col lg:justify-between gap-4">
+                {/* Database Persistence & Supabase Sync Status Banner */}
+                <div
+                  data-testid="cms-persistence-banner"
+                  className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 ${
+                    persistence?.lastError || (persistence?.isServerless && !persistence?.configured)
+                      ? 'bg-rose-50 border-rose-200 text-rose-900'
+                      : persistence?.configured
+                      ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+                      : 'bg-[#F4F6FA] border-zinc-200 text-[#141519]'
+                  }`}
+                >
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        persistence?.lastError || (persistence?.isServerless && !persistence?.configured)
+                          ? 'bg-rose-100 text-rose-700'
+                          : persistence?.configured
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-white text-zinc-700 border border-zinc-200'
+                      }`}
+                    >
+                      <Database className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-extrabold">
+                          {persistence?.configured
+                            ? 'Supabase Cloud Persistence Active'
+                            : persistence?.isServerless
+                            ? 'Supabase Environment Variables Missing'
+                            : 'Local Server Persistence Active'}
+                        </span>
+                        <span className="text-[11px] font-mono opacity-75">
+                          {persistence?.engine === 'dual'
+                            ? 'Table + Storage Sync'
+                            : persistence?.engine === 'cms_app_state'
+                            ? 'PostgreSQL cms_app_state'
+                            : persistence?.engine === 'storage-snapshot'
+                            ? 'Storage Snapshot'
+                            : 'Local JSON + /uploads'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-80 truncate mt-0.5">
+                        {supabaseHealthNote ||
+                          persistence?.lastError ||
+                          (persistence?.lastSuccessAt
+                            ? `Last verified cloud sync: ${new Date(persistence.lastSuccessAt).toLocaleString()}`
+                            : persistence?.isServerless && !persistence?.configured
+                            ? 'Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Netlify Environment Variables to persist CMS changes.'
+                            : 'All CMS edits save immediately and sync automatically to the live website.')}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTestSupabaseConnection}
+                    disabled={testingSupabase}
+                    className="px-3.5 py-1.5 rounded-full bg-[#141519] text-white text-[11px] font-extrabold hover:bg-zinc-800 disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0 cursor-pointer self-start sm:self-center"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${testingSupabase ? 'animate-spin' : ''}`} />
+                    <span>{testingSupabase ? 'Testing...' : 'Verify Database Sync'}</span>
+                  </button>
+                </div>
+
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-stretch shrink-0">
                   {/* Left: Portfolio Activity Sparkline Card */}
                   <div className="lg:col-span-5 flex flex-col">
@@ -2096,49 +2240,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 {content.navigation
                                   .slice()
                                   .sort((a, b) => a.position - b.position)
-                                  .map((nav) => (
-                                    <div
-                                      key={nav.id}
-                                      className="flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 sm:p-0 rounded-xl bg-zinc-50/70 sm:bg-transparent border border-zinc-200/70 sm:border-0"
-                                    >
-                                      <input
-                                        type="text"
-                                        value={nav.label}
-                                        onChange={(e) => {
-                                          upsertNavigationItem({ ...nav, label: e.target.value });
-                                        }}
-                                        aria-label="Navigation link label"
-                                        className="w-full sm:w-36 min-w-0 px-3 py-2 sm:py-1.5 rounded-xl bg-white sm:bg-zinc-50 border border-zinc-200 text-xs font-bold"
-                                      />
-                                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                                  .map((nav) => {
+                                    const draftNav = navDrafts[nav.id];
+                                    return (
+                                      <div
+                                        key={nav.id}
+                                        className="flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 sm:p-0 rounded-xl bg-zinc-50/70 sm:bg-transparent border border-zinc-200/70 sm:border-0"
+                                      >
                                         <input
                                           type="text"
-                                          value={nav.url}
-                                          onChange={(e) => {
-                                            upsertNavigationItem({ ...nav, url: e.target.value });
-                                          }}
-                                          aria-label="Navigation link URL"
-                                          className="flex-1 min-w-0 px-3 py-2 sm:py-1.5 rounded-xl bg-white sm:bg-zinc-50 border border-zinc-200 text-xs font-mono"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            upsertNavigationItem({
-                                              ...nav,
-                                              visibility: nav.visibility === false ? true : false,
-                                            })
+                                          value={draftNav ? draftNav.label : nav.label}
+                                          onChange={(e) =>
+                                            handleNavDraftChange(nav, 'label', e.target.value)
                                           }
-                                          className={`shrink-0 px-3 py-2 sm:py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
-                                            nav.visibility !== false
-                                              ? 'bg-emerald-50 text-emerald-700'
-                                              : 'bg-zinc-100 text-zinc-500'
-                                          }`}
-                                        >
-                                          {nav.visibility !== false ? 'Visible' : 'Hidden'}
-                                        </button>
+                                          onBlur={() => void handleNavDraftFlush(nav)}
+                                          aria-label="Navigation link label"
+                                          className="w-full sm:w-36 min-w-0 px-3 py-2 sm:py-1.5 rounded-xl bg-white sm:bg-zinc-50 border border-zinc-200 text-xs font-bold"
+                                        />
+                                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                                          <input
+                                            type="text"
+                                            value={draftNav ? draftNav.url : nav.url}
+                                            onChange={(e) =>
+                                              handleNavDraftChange(nav, 'url', e.target.value)
+                                            }
+                                            onBlur={() => void handleNavDraftFlush(nav)}
+                                            aria-label="Navigation link URL"
+                                            className="flex-1 min-w-0 px-3 py-2 sm:py-1.5 rounded-xl bg-white sm:bg-zinc-50 border border-zinc-200 text-xs font-mono"
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              const ok = await upsertNavigationItem({
+                                                ...nav,
+                                                label: (draftNav?.label ?? nav.label).trim() || nav.label,
+                                                url: (draftNav?.url ?? nav.url).trim() || nav.url,
+                                                visibility: nav.visibility === false ? true : false,
+                                              });
+                                              if (!ok) {
+                                                notify(
+                                                  getLastError() || 'Could not update navigation visibility',
+                                                  'error'
+                                                );
+                                              }
+                                            }}
+                                            className={`shrink-0 px-3 py-2 sm:py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${
+                                              nav.visibility !== false
+                                                ? 'bg-emerald-50 text-emerald-700'
+                                                : 'bg-zinc-100 text-zinc-500'
+                                            }`}
+                                          >
+                                            {nav.visibility !== false ? 'Visible' : 'Hidden'}
+                                          </button>
+                                        </div>
                                       </div>
-                                    </div>
-                                  ))}
+                                    );
+                                  })}
                               </div>
                             </div>
                           )}
@@ -2324,7 +2481,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     type="text"
                                     value={
                                       sectionDraftSettings.footer_credit_text ??
-                                      'Crafted in Recife · All rights reserved'
+                                      'All rights reserved'
                                     }
                                     onChange={(e) => {
                                       setSectionDraftSettings({
@@ -2333,7 +2490,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       });
                                       setSaveState('dirty');
                                     }}
-                                    placeholder="Crafted in Recife · All rights reserved"
+                                    placeholder="All rights reserved"
                                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
                                   />
                                 </div>
@@ -2565,13 +2722,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         const file = e.target.files?.[0];
                                         if (file) {
                                           handleFileUploadToCallback(file, (url) => {
-                                            setSectionDraftSettings({
-                                              ...sectionDraftSettings,
-                                              hero_image_url: url,
-                                            });
+                                            setSectionDraftSettings((prev) =>
+                                              prev ? { ...prev, hero_image_url: url } : prev
+                                            );
                                             setSaveState('dirty');
+                                            notify('Hero photograph uploaded — click Save Section to publish');
                                           });
                                         }
+                                        e.target.value = '';
                                       }}
                                     />
                                   </label>
@@ -2962,14 +3120,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                         const file = e.target.files?.[0];
                                         if (file) {
                                           handleFileUploadToCallback(file, (url) => {
-                                            setSectionDraftSettings({
-                                              ...sectionDraftSettings,
-                                              studio_image_url: url,
-                                              about_image_url: url,
-                                            });
+                                            setSectionDraftSettings((prev) =>
+                                              prev
+                                                ? {
+                                                    ...prev,
+                                                    studio_image_url: url,
+                                                    about_image_url: url,
+                                                  }
+                                                : prev
+                                            );
                                             setSaveState('dirty');
+                                            notify('Studio photograph uploaded — click Save Section to publish');
                                           });
                                         }
+                                        e.target.value = '';
                                       }}
                                     />
                                   </label>
@@ -3062,7 +3226,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     type="text"
                                     value={
                                       sectionDraftSettings.about_card_subtitle ??
-                                      'years elevating brands in Recife and across Brazil'
+                                      'years crafting visual stories for brands and clients'
                                     }
                                     onChange={(e) => {
                                       setSectionDraftSettings({
@@ -3202,8 +3366,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       </button>
                                       <button
                                         type="button"
+                                        aria-label={`Delete service ${srv.title}`}
                                         onClick={async () => {
-                                          await deleteService(srv.id);
+                                          const ok = await deleteService(srv.id);
+                                          if (!ok) {
+                                            notify(getLastError() || 'Could not remove service', 'error');
+                                            return;
+                                          }
                                           notify('Service removed');
                                         }}
                                         className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50 cursor-pointer"
@@ -3259,7 +3428,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     <button
                                       type="button"
                                       onClick={async () => {
-                                        await updatePortfolioItem(p.id, { featured: !p.featured });
+                                        const ok = await updatePortfolioItem(p.id, { featured: !p.featured });
+                                        if (!ok) {
+                                          notify(getLastError() || 'Could not update featured status', 'error');
+                                          return;
+                                        }
                                         notify(
                                           `${p.title} ${
                                             !p.featured ? 'marked as Featured' : 'removed from Featured'
@@ -3400,8 +3573,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       </button>
                                       <button
                                         type="button"
+                                        aria-label={`Delete testimonial by ${t.client_name}`}
                                         onClick={async () => {
-                                          await deleteTestimonial(t.id);
+                                          const ok = await deleteTestimonial(t.id);
+                                          if (!ok) {
+                                            notify(getLastError() || 'Could not delete testimonial', 'error');
+                                            return;
+                                          }
                                           notify('Testimonial deleted');
                                         }}
                                         className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50 cursor-pointer"
@@ -3611,8 +3789,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       </button>
                                       <button
                                         type="button"
+                                        aria-label={`Delete FAQ ${faq.question}`}
                                         onClick={async () => {
-                                          await deleteFaq(faq.id);
+                                          const ok = await deleteFaq(faq.id);
+                                          if (!ok) {
+                                            notify(getLastError() || 'Could not delete FAQ', 'error');
+                                            return;
+                                          }
                                           notify('FAQ deleted');
                                         }}
                                         className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50 cursor-pointer"
@@ -3852,7 +4035,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   </span>
                                   <span>
                                     {sectionDraftSettings.footer_credit_text ||
-                                      'Crafted in Recife · All rights reserved'}
+                                      'All rights reserved'}
                                   </span>
                                 </div>
                                 {sectionDraftSettings.footer_show_watermark !== false && (
@@ -3965,7 +4148,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <>
                                         <span className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/85 text-white text-[11px] tracking-wider font-semibold uppercase">
                                           {sectionDraftSettings.about_image_badge_text ||
-                                            'STUDIO · RECIFE'}
+                                            'STUDIO'}
                                         </span>
                                         <div className="absolute bottom-2.5 right-2.5 p-2.5 rounded-xl bg-[#151813]/95 border border-white/15 shadow-xl max-w-[140px]">
                                           <div className="text-lg font-bold font-display text-[#C5FF3D] leading-none">
@@ -3973,7 +4156,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           </div>
                                           <div className="text-[11px] text-zinc-400 leading-tight mt-1">
                                             {sectionDraftSettings.about_card_subtitle ||
-                                              'years elevating brands in Recife and across Brazil'}
+                                              'years crafting visual stories for brands and clients'}
                                           </div>
                                         </div>
                                       </>
@@ -4345,9 +4528,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           type="button"
                                           onClick={async () => {
                                             setOpenProjectMenuId(null);
-                                            await updatePortfolioItem(project.id, {
+                                            const ok = await updatePortfolioItem(project.id, {
                                               featured: !project.featured,
                                             });
+                                            if (!ok) {
+                                              notify(getLastError() || 'Could not update project', 'error');
+                                              return;
+                                            }
                                             notify(
                                               project.featured
                                                 ? 'Removed from Featured'
@@ -4365,10 +4552,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           onClick={async () => {
                                             setOpenProjectMenuId(null);
                                             const nextPub = !project.published;
-                                            await updatePortfolioItem(project.id, {
+                                            const ok = await updatePortfolioItem(project.id, {
                                               published: nextPub,
                                               status: nextPub ? 'published' : 'draft',
                                             });
+                                            if (!ok) {
+                                              notify(getLastError() || 'Could not update project status', 'error');
+                                              return;
+                                            }
                                             notify(
                                               nextPub ? 'Project published' : 'Project moved to draft'
                                             );
@@ -4381,7 +4572,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                           type="button"
                                           onClick={async () => {
                                             setOpenProjectMenuId(null);
-                                            await deletePortfolioItem(project.id);
+                                            const ok = await deletePortfolioItem(project.id);
+                                            if (!ok) {
+                                              notify(getLastError() || 'Could not delete project', 'error');
+                                              return;
+                                            }
                                             notify(`Deleted "${project.title}"`);
                                           }}
                                           className="w-full text-left px-3 py-2 rounded-xl hover:bg-rose-50 text-rose-600 cursor-pointer"
@@ -4462,7 +4657,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       <button
                                         type="button"
                                         onClick={async () => {
-                                          await deletePortfolioItem(project.id);
+                                          const ok = await deletePortfolioItem(project.id);
+                                          if (!ok) {
+                                            notify(getLastError() || 'Could not delete project', 'error');
+                                            return;
+                                          }
                                           notify(`Deleted "${project.title}"`);
                                         }}
                                         className="px-2 py-1 rounded-full bg-rose-50 text-rose-600 font-bold text-[11px] cursor-pointer"
@@ -4705,13 +4904,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   const file = e.target.files?.[0];
                                   if (file) {
                                     handleFileUploadToCallback(file, (url) => {
-                                      setEditingProject({
-                                        ...editingProject,
-                                        cover_image: url,
-                                      });
+                                      setEditingProject((prev) =>
+                                        prev ? { ...prev, cover_image: url } : prev
+                                      );
                                       setProjectDirty(true);
+                                      notify('Cover image uploaded');
                                     });
                                   }
+                                  e.target.value = '';
                                 }}
                               />
                             </label>
@@ -5272,6 +5472,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </button>
                           </div>
 
+                          {cat.cover_image ? (
+                            <img
+                              src={cat.cover_image}
+                              alt={cat.name}
+                              className="w-10 h-10 rounded-xl object-cover border border-zinc-200 shrink-0"
+                            />
+                          ) : null}
+
                           <div className="min-w-0">
                             <div className="flex items-center gap-2.5 flex-wrap">
                               <h3 className="text-xs sm:text-sm font-extrabold text-[#141519]">
@@ -5293,6 +5501,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <p className="text-[11px] font-mono text-zinc-500 mt-0.5 truncate">
                               /{cat.slug} · {count} {count === 1 ? 'project' : 'projects'}
                             </p>
+                            {cat.description && (
+                              <p className="text-[11px] text-zinc-500 mt-0.5 line-clamp-1">
+                                {cat.description}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -5307,7 +5520,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={async () => {
-                              await updateCategory(cat.id, { visibility: !cat.visibility });
+                              const res = await updateCategory(cat.id, { visibility: !cat.visibility });
+                              if (!res.ok) {
+                                notify(res.error || 'Could not update category visibility', 'error');
+                                return;
+                              }
                               notify(
                                 `Category "${cat.name}" ${
                                   !cat.visibility ? 'enabled' : 'disabled'
@@ -5491,8 +5708,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </button>
                               <button
                                 type="button"
+                                aria-label={`Delete package ${pkg.name}`}
                                 onClick={async () => {
-                                  await deletePackage(pkg.id);
+                                  const ok = await deletePackage(pkg.id);
+                                  if (!ok) {
+                                    notify(getLastError() || 'Could not delete package', 'error');
+                                    return;
+                                  }
                                   notify(`Package "${pkg.name}" deleted`);
                                 }}
                                 className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50 cursor-pointer"
@@ -5581,14 +5803,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               .filter(Boolean);
                             const payload = {
                               ...editingPackage,
+                              name: editingPackage.name.trim(),
                               category: editingPackage.category || 'Commercial',
                               features,
                             };
-                            if (editingPackage.id) {
-                              await updatePackage(editingPackage.id, payload);
-                            } else {
-                              await createPackage(payload);
+                            const ok = editingPackage.id
+                              ? await updatePackage(editingPackage.id, payload)
+                              : await createPackage(payload);
+                            if (!ok) {
+                              notify(getLastError() || 'Could not save package', 'error');
+                              return;
                             }
+                            setPackageDirty(false);
                             setEditingPackage(null);
                             notify('Photography package published');
                           }}
@@ -5817,7 +6043,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         onClick={async () => {
                           if (!mediaUrlInput.trim()) return;
-                          await registerMediaAsset({
+                          const asset = await registerMediaAsset({
                             storage_path: `uploads/${Date.now()}.jpg`,
                             url: mediaUrlInput.trim(),
                             alt_text: mediaNameInput.trim() || 'Studio Photograph',
@@ -5827,6 +6053,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             tags: ['studio'],
                             folder: 'portfolio',
                           });
+                          if (!asset) {
+                            notify(getLastError() || 'Could not add image URL to Media Library', 'error');
+                            return;
+                          }
                           setMediaUrlInput('');
                           setMediaNameInput('');
                           notify('Photograph added to Media Library');
@@ -5851,6 +6081,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               notify(`Uploaded "${file.name}"`);
                             });
                           }
+                          e.target.value = '';
                         }}
                       />
                     </label>
@@ -5887,8 +6118,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                             <button
                               type="button"
+                              aria-label={`Delete media ${item.alt_text || item.storage_path}`}
                               onClick={async () => {
-                                await deleteMediaAsset(item.id);
+                                const ok = await deleteMediaAsset(item.id);
+                                if (!ok) {
+                                  notify(getLastError() || 'Could not delete media item', 'error');
+                                  return;
+                                }
                                 notify('Media item deleted');
                               }}
                               className="p-1 rounded-lg text-rose-500 hover:bg-rose-50 cursor-pointer shrink-0"
@@ -5996,9 +6232,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div className="flex items-center gap-2 shrink-0">
                               <select
                                 value={enq.status}
-                                onChange={(e) =>
-                                  updateEnquiryStatus(enq.id, e.target.value as any)
-                                }
+                                onChange={async (e) => {
+                                  const ok = await updateEnquiryStatus(enq.id, e.target.value as any);
+                                  if (!ok) {
+                                    notify(getLastError() || 'Could not update inquiry status', 'error');
+                                  } else {
+                                    notify('Inquiry status updated');
+                                  }
+                                }}
                                 className="px-3 py-1 rounded-full bg-[#F4F6FA] text-[11px] font-bold"
                               >
                                 <option value="new">New</option>
@@ -6039,7 +6280,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </div>
                             <button
                               type="button"
-                              onClick={() => deleteBooking(bk.id)}
+                              aria-label={`Delete booking ${bk.client_reference}`}
+                              onClick={async () => {
+                                const ok = await deleteBooking(bk.id);
+                                if (!ok) {
+                                  notify(getLastError() || 'Could not delete booking', 'error');
+                                  return;
+                                }
+                                notify('Booking deleted');
+                              }}
                               className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50 cursor-pointer shrink-0"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -6077,9 +6326,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div className="flex items-center justify-between sm:justify-end gap-1.5 shrink-0">
                               <select
                                 value={lead.status}
-                                onChange={(e) =>
-                                  updateCRMLeadStatus(lead.id, e.target.value as any)
-                                }
+                                onChange={async (e) => {
+                                  const ok = await updateCRMLeadStatus(lead.id, e.target.value as any);
+                                  if (!ok) {
+                                    notify(getLastError() || 'Could not update lead status', 'error');
+                                  } else {
+                                    notify('CRM lead status updated');
+                                  }
+                                }}
                                 className="px-3 py-1 rounded-full bg-[#F4F6FA] text-[11px] font-bold"
                               >
                                 <option value="New">New</option>
@@ -6090,7 +6344,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </select>
                               <button
                                 type="button"
-                                onClick={() => deleteCRMLead(lead.id)}
+                                aria-label={`Delete CRM lead ${lead.full_name}`}
+                                onClick={async () => {
+                                  const ok = await deleteCRMLead(lead.id);
+                                  if (!ok) {
+                                    notify(getLastError() || 'Could not delete CRM lead', 'error');
+                                    return;
+                                  }
+                                  notify('CRM lead deleted');
+                                }}
                                 className="p-1.5 rounded-full text-rose-500 hover:bg-rose-50 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -6190,6 +6452,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       { id: 'whatsapp', label: 'WhatsApp & Email' },
                       { id: 'seo', label: 'SEO & Metadata' },
                       { id: 'theme', label: 'Theme & Appearance' },
+                      { id: 'characters', label: 'Character Animations' },
                     ] as { id: SettingsSubTab; label: string }[]
                   ).map((st) => (
                     <button
@@ -6530,8 +6793,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         data-testid="settings-brand-save-btn"
                         onClick={async () => {
-                          if (settingsDraft) {
-                            await updateSettings(settingsDraft);
+                          if (!settingsDraft) return;
+                          const ok = await updateSettings(settingsDraft);
+                          if (!ok) {
+                            notify(getLastError() || 'Could not save brand settings', 'error');
+                            return;
                           }
                           notify('Brand & contact information saved');
                         }}
@@ -6712,8 +6978,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          if (settingsDraft) {
-                            await updateSettings(settingsDraft);
+                          if (!settingsDraft) return;
+                          const ok = await updateSettings(settingsDraft);
+                          if (!ok) {
+                            notify(getLastError() || 'Could not save WhatsApp & Email settings', 'error');
+                            return;
                           }
                           notify('WhatsApp & Email settings published');
                         }}
@@ -6766,29 +7035,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         Navigation Menu Links
                       </label>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {content.navigation.map((nav) => (
-                          <div
-                            key={nav.id}
-                            className="p-2 rounded-xl bg-white border border-zinc-200 flex flex-col sm:flex-row sm:items-center gap-2"
-                          >
-                            <input
-                              type="text"
-                              value={nav.label}
-                              onChange={(e) => {
-                                upsertNavigationItem({ ...nav, label: e.target.value });
-                              }}
-                              className="w-full sm:w-28 px-2.5 py-1.5 sm:py-1 rounded-lg border border-zinc-200 text-xs font-bold"
-                            />
-                            <input
-                              type="text"
-                              value={nav.url}
-                              onChange={(e) => {
-                                upsertNavigationItem({ ...nav, url: e.target.value });
-                              }}
-                              className="w-full sm:flex-1 min-w-0 px-2.5 py-1.5 sm:py-1 rounded-lg border border-zinc-200 text-xs font-mono"
-                            />
-                          </div>
-                        ))}
+                        {content.navigation.map((nav) => {
+                          const draftNav = navDrafts[nav.id];
+                          return (
+                            <div
+                              key={nav.id}
+                              className="p-2 rounded-xl bg-white border border-zinc-200 flex flex-col sm:flex-row sm:items-center gap-2"
+                            >
+                              <input
+                                type="text"
+                                value={draftNav ? draftNav.label : nav.label}
+                                onChange={(e) =>
+                                  handleNavDraftChange(nav, 'label', e.target.value)
+                                }
+                                onBlur={() => void handleNavDraftFlush(nav)}
+                                aria-label="Header navigation label"
+                                className="w-full sm:w-28 px-2.5 py-1.5 sm:py-1 rounded-lg border border-zinc-200 text-xs font-bold"
+                              />
+                              <input
+                                type="text"
+                                value={draftNav ? draftNav.url : nav.url}
+                                onChange={(e) =>
+                                  handleNavDraftChange(nav, 'url', e.target.value)
+                                }
+                                onBlur={() => void handleNavDraftFlush(nav)}
+                                aria-label="Header navigation URL"
+                                className="w-full sm:flex-1 min-w-0 px-2.5 py-1.5 sm:py-1 rounded-lg border border-zinc-200 text-xs font-mono"
+                              />
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -6865,8 +7141,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          if (settingsDraft) {
-                            await updateSettings(settingsDraft);
+                          if (!settingsDraft) return;
+                          const ok = await updateSettings(settingsDraft);
+                          if (!ok) {
+                            notify(getLastError() || 'Could not save Header & Footer settings', 'error');
+                            return;
                           }
                           notify('Header & Footer settings published');
                         }}
@@ -6913,8 +7192,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          if (settingsDraft) {
-                            await updateSettings(settingsDraft);
+                          if (!settingsDraft) return;
+                          const ok = await updateSettings(settingsDraft);
+                          if (!ok) {
+                            notify(getLastError() || 'Could not save SEO settings', 'error');
+                            return;
                           }
                           notify('SEO metadata published');
                         }}
@@ -6967,8 +7249,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         onClick={async () => {
-                          if (themeDraft) {
-                            await updateTheme(themeDraft);
+                          if (!themeDraft) return;
+                          const ok = await updateTheme(themeDraft);
+                          if (!ok) {
+                            notify(getLastError() || 'Could not save theme settings', 'error');
+                            return;
                           }
                           notify('Theme settings updated');
                         }}
@@ -6978,6 +7263,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </button>
                     </div>
                   </div>
+                )}
+
+                {/* Character Animations Subpage */}
+                {settingsSubTab === 'characters' && (
+                  <CharacterAnimationsPanel
+                    value={content.settings.character_animations}
+                    onUploadImage={handleFileUploadToCallback}
+                    notify={notify}
+                    onSave={async (nextConfig) => {
+                      const ok = await updateSettings({ character_animations: nextConfig });
+                      if (!ok) {
+                        notify(
+                          getLastError() || 'Could not save character animation settings',
+                          'error'
+                        );
+                        return false;
+                      }
+                      return true;
+                    }}
+                  />
                 )}
               </div>
             )}
@@ -7056,6 +7361,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               />
             </div>
 
+            <div>
+              <label className="block text-xs font-extrabold text-[#141519] mb-1">
+                Category Description <span className="text-zinc-400 font-normal">(optional)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={editingCategoryModal.description}
+                onChange={(e) =>
+                  setEditingCategoryModal({
+                    ...editingCategoryModal,
+                    description: e.target.value,
+                  })
+                }
+                placeholder="Brief editorial summary of this photography discipline..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-medium resize-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold text-[#141519] mb-1">
+                Cover Image <span className="text-zinc-400 font-normal">(optional)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={editingCategoryModal.cover_image}
+                  onChange={(e) =>
+                    setEditingCategoryModal({
+                      ...editingCategoryModal,
+                      cover_image: e.target.value,
+                    })
+                  }
+                  placeholder="https://... or upload image"
+                  className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-zinc-200 text-xs font-mono"
+                />
+                <label className="px-3 py-2.5 rounded-xl bg-[#F4F6FA] hover:bg-zinc-200 text-xs font-bold text-[#141519] inline-flex items-center gap-1.5 shrink-0 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploadingCategoryCover ? 'Uploading...' : 'Upload'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingCategoryCover}
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleCategoryCoverUpload(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+              {editingCategoryModal.cover_image && (
+                <div className="mt-2 flex items-center gap-2.5">
+                  <img
+                    src={editingCategoryModal.cover_image}
+                    alt="Category cover preview"
+                    className="w-14 h-10 rounded-lg object-cover border border-zinc-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingCategoryModal({
+                        ...editingCategoryModal,
+                        cover_image: '',
+                      })
+                    }
+                    className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                  >
+                    Remove cover
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -7066,7 +7445,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer"
+                disabled={uploadingCategoryCover}
+                className="px-5 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer"
               >
                 {editingCategoryModal.mode === 'create' ? 'Create Category' : 'Save Category'}
               </button>
@@ -7190,9 +7570,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button"
                       onClick={async () => {
                         if (isAssigned) return;
-                        await updatePortfolioItem(proj.id, {
+                        const ok = await updatePortfolioItem(proj.id, {
                           category: assigningCategoryProjects.name,
                         });
+                        if (!ok) {
+                          notify(getLastError() || 'Could not reassign project', 'error');
+                          return;
+                        }
                         notify(`Assigned "${proj.title}" to ${assigningCategoryProjects.name}`);
                       }}
                       className={`px-3 py-1.5 rounded-full text-xs font-extrabold cursor-pointer ${
@@ -7312,11 +7696,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  if (!editingService.title?.trim()) return;
-                  if (editingService.id) {
-                    await updateService(editingService.id, editingService);
-                  } else {
-                    await createService(editingService);
+                  if (!editingService.title?.trim()) {
+                    notify('Service title is required', 'error');
+                    return;
+                  }
+                  const cleanService = {
+                    ...editingService,
+                    title: editingService.title.trim(),
+                    description: (editingService.description || editingService.title).trim(),
+                  };
+                  const ok = editingService.id
+                    ? await updateService(editingService.id, cleanService)
+                    : await createService(cleanService);
+                  if (!ok) {
+                    notify(getLastError() || 'Could not save service', 'error');
+                    return;
                   }
                   setEditingService(null);
                   notify('Service saved');
@@ -7400,8 +7794,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setEditingTestimonial((prev) =>
                               prev ? { ...prev, photo_url: url } : prev
                             );
+                            notify('Client photo uploaded');
                           });
                         }
+                        e.target.value = '';
                       }}
                     />
                   </label>
@@ -7453,11 +7849,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  if (!editingTestimonial.client_name?.trim()) return;
-                  if (editingTestimonial.id) {
-                    await updateTestimonial(editingTestimonial.id, editingTestimonial);
-                  } else {
-                    await createTestimonial(editingTestimonial);
+                  if (!editingTestimonial.client_name?.trim()) {
+                    notify('Client name is required', 'error');
+                    return;
+                  }
+                  if (!editingTestimonial.quote?.trim()) {
+                    notify('Client quote is required', 'error');
+                    return;
+                  }
+                  const cleanTestimonial = {
+                    ...editingTestimonial,
+                    client_name: editingTestimonial.client_name.trim(),
+                    quote: editingTestimonial.quote.trim(),
+                  };
+                  const ok = editingTestimonial.id
+                    ? await updateTestimonial(editingTestimonial.id, cleanTestimonial)
+                    : await createTestimonial(cleanTestimonial);
+                  if (!ok) {
+                    notify(getLastError() || 'Could not save testimonial', 'error');
+                    return;
                   }
                   setEditingTestimonial(null);
                   notify('Testimonial saved');
@@ -7510,11 +7920,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={async () => {
-                  if (!editingFAQ.question?.trim()) return;
-                  if (editingFAQ.id) {
-                    await updateFaq(editingFAQ.id, editingFAQ);
-                  } else {
-                    await createFaq(editingFAQ);
+                  if (!editingFAQ.question?.trim()) {
+                    notify('FAQ question is required', 'error');
+                    return;
+                  }
+                  if (!editingFAQ.answer?.trim()) {
+                    notify('FAQ answer is required', 'error');
+                    return;
+                  }
+                  const cleanFaq = {
+                    ...editingFAQ,
+                    question: editingFAQ.question.trim(),
+                    answer: editingFAQ.answer.trim(),
+                  };
+                  const ok = editingFAQ.id
+                    ? await updateFaq(editingFAQ.id, cleanFaq)
+                    : await createFaq(cleanFaq);
+                  if (!ok) {
+                    notify(getLastError() || 'Could not save FAQ', 'error');
+                    return;
                   }
                   setEditingFAQ(null);
                   notify('FAQ saved');

@@ -5,8 +5,10 @@ import path from 'node:path';
 import os from 'node:os';
 import {
   CMSDataService,
+  UPLOADS_DIR,
   checkRateLimit,
   resetRateLimitsForTest,
+  toStableUuid,
 } from './cmsService.js';
 import {
   PublicInquirySchema,
@@ -270,5 +272,260 @@ describe('CMS Backend, Edge Cache, CRM, Email Automation & WhatsApp Chat Integra
     const blocked = checkRateLimit(ip, 3, 60_000);
     assert.equal(blocked.allowed, false);
     assert.ok(blocked.retryAfterSeconds > 0);
+  });
+
+  test('deleted seed packages never resurrect after service restart', async () => {
+    const initialPackages = service.getAdminState().packages;
+    assert.ok(initialPackages.length > 0);
+    const target = initialPackages[0];
+
+    const deleted = await service.deletePackage(target.id, 'admin@test.com');
+    assert.equal(deleted, true);
+    assert.equal(
+      service.getAdminState().packages.some((p) => p.id === target.id),
+      false
+    );
+
+    // Reload from disk — deleted seed package MUST stay deleted
+    const reloaded = new CMSDataService(tempFile);
+    assert.equal(
+      reloaded.getAdminState().packages.some((p) => p.id === target.id),
+      false
+    );
+  });
+
+  test('deleting services, testimonials, faqs, and portfolio items persists across restarts', async () => {
+    const srv = await service.createService(
+      { title: 'Temp Service', description: 'Short desc' },
+      'admin@test.com'
+    );
+    const tm = await service.createTestimonial(
+      { client_name: 'Ada', quote: 'Great!' },
+      'admin@test.com'
+    );
+    const faq = await service.createFaq(
+      { question: 'Open?', answer: 'Yes.' },
+      'admin@test.com'
+    );
+    const proj = await service.createPortfolioProject(
+      {
+        title: 'Gallery Only',
+        category: 'Commercial',
+        gallery_images: ['https://example.com/photo-1.jpg'],
+      },
+      'admin@test.com'
+    );
+    assert.equal(proj.cover_image, 'https://example.com/photo-1.jpg');
+
+    assert.equal(await service.deleteService(srv.id, 'admin@test.com'), true);
+    assert.equal(await service.deleteTestimonial(tm.id, 'admin@test.com'), true);
+    assert.equal(await service.deleteFaq(faq.id, 'admin@test.com'), true);
+    assert.equal(await service.deletePortfolioProject(proj.id, 'admin@test.com'), true);
+
+    const reloaded = new CMSDataService(tempFile);
+    const state = reloaded.getAdminState();
+    assert.equal(state.services.some((s) => s.id === srv.id), false);
+    assert.equal(state.testimonials.some((t) => t.id === tm.id), false);
+    assert.equal(state.faqs.some((f) => f.id === faq.id), false);
+    assert.equal(state.portfolio.some((p) => p.id === proj.id), false);
+  });
+
+  test('uploads base64 image and deletes actual file on deleteMediaAsset', async () => {
+    const tinyPngBase64 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const asset = await service.registerMediaAsset(
+      {
+        storage_path: 'uploads/pixel.png',
+        url: tinyPngBase64,
+        alt_text: 'Test Pixel',
+        mime_type: 'image/png',
+      },
+      'admin@test.com'
+    );
+    assert.ok(asset.id);
+    assert.ok(asset.url.length > 0);
+
+    const localUploadFile = asset.url.startsWith('/uploads/')
+      ? path.resolve(UPLOADS_DIR, asset.url.slice('/uploads/'.length))
+      : null;
+    if (localUploadFile) {
+      assert.equal(fs.existsSync(localUploadFile), true);
+    }
+
+    const removed = await service.deleteMediaAsset(asset.id, 'admin@test.com');
+    assert.equal(removed, true);
+    assert.equal(
+      service.getAdminState().mediaAssets.some((m) => m.id === asset.id),
+      false
+    );
+    if (localUploadFile) {
+      assert.equal(fs.existsSync(localUploadFile), false);
+    }
+  });
+
+  test('CMS Zod schemas accept short valid inputs, 3-char hex colors, and gallery-first projects', async () => {
+    const {
+      PortfolioProjectSchema,
+      TestimonialSchema,
+      FaqSchema,
+      ThemeSettingsSchema,
+      SiteSettingsSchema,
+    } = await import('../lib/schemas.js');
+
+    assert.equal(
+      PortfolioProjectSchema.safeParse({
+        title: 'AI',
+        category: 'Commercial',
+        gallery_images: ['https://example.com/1.jpg'],
+      }).success,
+      true
+    );
+    assert.equal(
+      TestimonialSchema.safeParse({
+        client_name: 'Mo',
+        quote: 'Loved it.',
+      }).success,
+      true
+    );
+    assert.equal(
+      FaqSchema.safeParse({
+        question: 'FAQ?',
+        answer: 'Yes.',
+      }).success,
+      true
+    );
+    assert.equal(
+      ThemeSettingsSchema.safeParse({
+        background_primary: '#000',
+        accent_primary: '#C5FF3D',
+      }).success,
+      true
+    );
+    assert.equal(
+      SiteSettingsSchema.partial().safeParse({
+        brand_name: 'Midecoys',
+        contact_email: '',
+        logo_url: '',
+      }).success,
+      true
+    );
+  });
+
+  test('toStableUuid deterministically maps string IDs to valid RFC-4122 UUIDs and preserves existing UUIDs', () => {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const mapped1 = toStableUuid('portfolio_projects', 'case-1');
+    const mapped2 = toStableUuid('portfolio_projects', 'case-1');
+    const otherTable = toStableUuid('packages', 'case-1');
+
+    assert.match(mapped1, uuidRegex);
+    assert.equal(mapped1, mapped2);
+    assert.notEqual(mapped1, otherTable);
+
+    const existingUuid = '550e8400-e29b-41d4-a716-446655440000';
+    assert.equal(toStableUuid('portfolio_projects', existingUuid), existingUuid);
+  });
+
+  test('cold-boot initialization does not schedule a cloud overwrite before hydration', () => {
+    const status = service.getPersistenceStatus();
+    assert.equal(status.pendingCloudUpload, false);
+    assert.equal(status.lastError, null);
+  });
+
+  test('Category description, cover_image, rename propagation, and safe deletion persist across restarts', async () => {
+    const created = await service.createCategory(
+      {
+        name: 'Editorial Beauty',
+        slug: 'editorial-beauty',
+        description: 'High-fashion studio beauty & skincare lighting.',
+        cover_image: 'https://example.com/beauty-cover.jpg',
+        visibility: true,
+      },
+      'admin@test.com'
+    );
+    assert.equal(created.description, 'High-fashion studio beauty & skincare lighting.');
+    assert.equal(created.cover_image, 'https://example.com/beauty-cover.jpg');
+
+    const proj = await service.createPortfolioProject(
+      {
+        title: 'Glow Campaign',
+        category: 'Editorial Beauty',
+        gallery_images: ['https://example.com/glow-1.jpg'],
+      },
+      'admin@test.com'
+    );
+
+    const updated = await service.updateCategory(
+      created.id,
+      {
+        name: 'Beauty & Skincare',
+        description: 'Updated skincare direction description.',
+        cover_image: 'https://example.com/skincare-cover.jpg',
+      },
+      'admin@test.com'
+    );
+    assert.equal(updated.name, 'Beauty & Skincare');
+    assert.equal(updated.description, 'Updated skincare direction description.');
+
+    const reloaded = new CMSDataService(tempFile);
+    const reloadedCat = reloaded.getAdminState().categories.find((c) => c.id === created.id);
+    assert.ok(reloadedCat);
+    assert.equal(reloadedCat?.name, 'Beauty & Skincare');
+    assert.equal(reloadedCat?.description, 'Updated skincare direction description.');
+    assert.equal(reloadedCat?.cover_image, 'https://example.com/skincare-cover.jpg');
+
+    const reloadedProj = reloaded.getAdminState().portfolio.find((p) => p.id === proj.id);
+    assert.equal(reloadedProj?.category, 'Beauty & Skincare');
+  });
+
+  test('deleting a media asset still referenced by a portfolio project preserves the file on disk', async () => {
+    const tinyPngBase64 =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const asset = await service.registerMediaAsset(
+      {
+        storage_path: 'uploads/referenced-pixel.png',
+        url: tinyPngBase64,
+        alt_text: 'Referenced Pixel',
+        mime_type: 'image/png',
+      },
+      'admin@test.com'
+    );
+
+    await service.createPortfolioProject(
+      {
+        title: 'Uses Uploaded Asset',
+        category: 'Commercial',
+        cover_image: asset.url,
+        gallery_images: [asset.url],
+      },
+      'admin@test.com'
+    );
+
+    const refCheck = service.isMediaUrlReferenced(asset.url);
+    assert.equal(refCheck.referenced, true);
+    assert.ok(refCheck.locations.length > 0);
+
+    const removed = await service.deleteMediaAsset(asset.id, 'admin@test.com');
+    assert.equal(removed, true);
+
+    const localUploadFile = asset.url.startsWith('/uploads/')
+      ? path.resolve(UPLOADS_DIR, asset.url.slice('/uploads/'.length))
+      : null;
+    if (localUploadFile) {
+      // Backing file MUST remain on disk while still referenced by the portfolio project
+      assert.equal(fs.existsSync(localUploadFile), true);
+      fs.unlinkSync(localUploadFile);
+    }
+  });
+
+  test('intentionally emptying an entire collection persists as [] across restarts without seed resurrection', async () => {
+    const allTestimonials = [...service.getAdminState().testimonials];
+    for (const t of allTestimonials) {
+      await service.deleteTestimonial(t.id, 'admin@test.com');
+    }
+    assert.equal(service.getAdminState().testimonials.length, 0);
+
+    const reloaded = new CMSDataService(tempFile);
+    assert.equal(reloaded.getAdminState().testimonials.length, 0);
+    assert.equal(reloaded.getPublishedContent().testimonials.length, 0);
   });
 });

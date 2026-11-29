@@ -78,8 +78,15 @@ app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
 });
 
 const SESSION_SIGNING_SECRET =
+  process.env.ADMIN_SESSION_SECRET ||
   process.env.SESSION_SECRET ||
   crypto.createHash('sha256').update(`midecoys-session:${ADMIN_MASTER_KEY}`).digest('hex');
+
+type AsyncRouteHandler = (req: Request, res: Response, next: NextFunction) => Promise<any>;
+const asyncHandler =
+  (fn: AsyncRouteHandler) => (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
 
 function signPayload(payloadObj: Record<string, unknown>): string {
   const payload = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
@@ -203,7 +210,7 @@ const requireAdminAuth = (req: Request, res: Response, next: NextFunction) => {
 };
 
 const getActor = (req: Request): string => {
-  return (req as Request & { adminEmail?: string }).adminEmail || 'superadmin@daviarraes.com.br';
+  return (req as Request & { adminEmail?: string }).adminEmail || 'admin@midecoys.studio';
 };
 
 const formatZodError = (
@@ -251,6 +258,7 @@ app.use('/api/cms', async (_req: Request, _res: Response, next: NextFunction) =>
 
 app.get('/api/health', (_req: Request, res: Response) => {
   const health = cmsService.getHealthAndMetrics();
+  const persistence = cmsService.getPersistenceStatus();
   res.setHeader('Cache-Control', 'no-store');
   return res.json({
     ok: true,
@@ -258,6 +266,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     uptimeSeconds: health.uptimeSeconds,
     cacheHitRatioPercent: health.cache.hitRatioPercent,
     lastRevalidatedAt: health.cache.lastRevalidatedAt,
+    persistence,
   });
 });
 
@@ -265,10 +274,14 @@ app.get('/api/metrics', requireAdminAuth, (_req: Request, res: Response) => {
   return res.json(cmsService.getHealthAndMetrics());
 });
 
-app.get('/api/cms/supabase-health', requireAdminAuth, async (_req: Request, res: Response) => {
-  const health = await cmsService.checkSupabaseHealth();
-  return res.json({ ok: true, ...health });
-});
+app.get(
+  '/api/cms/supabase-health',
+  requireAdminAuth,
+  asyncHandler(async (_req: Request, res: Response) => {
+    const health = await cmsService.checkSupabaseHealth();
+    return res.json({ ok: true, ...health, persistence: cmsService.getPersistenceStatus() });
+  })
+);
 
 // ------------------------------------------------------------------
 // AUTHENTICATION ENDPOINTS (PASSWORDLESS ONE-TIME LINK AT /cmssuperadmin2026)
@@ -276,7 +289,7 @@ app.get('/api/cms/supabase-health', requireAdminAuth, async (_req: Request, res:
 
 app.post('/api/auth/request-link', (req: Request, res: Response) => {
   const { email } = req.body;
-  const adminEmail = email || 'oi@daviarraes.com.br';
+  const adminEmail = email || 'admin@midecoys.studio';
 
   const expires_at = Date.now() + 15 * 60 * 1000; // 15 minutes expiry
   const token = signPayload({
@@ -303,87 +316,101 @@ app.post('/api/auth/request-link', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/verify', (req: Request, res: Response) => {
-  const { token, masterKey } = req.body;
-  let adminEmail = 'oi@daviarraes.com.br';
-  let authorized = false;
+app.post(
+  '/api/auth/verify',
+  asyncHandler(async (req: Request, res: Response) => {
+    const { token, masterKey } = req.body;
+    let adminEmail = 'admin@midecoys.studio';
+    let authorized = false;
 
-  if (token) {
-    const record = activeTokens.get(token);
-    if (record && isTokenValid(record)) {
-      authorized = true;
-      adminEmail = record.email;
-      record.used = true;
-      activeTokens.set(token, record);
-      usedMagicTokens.add(token);
-    } else if (!usedMagicTokens.has(token)) {
-      const decoded = verifySignedPayload<{ typ: string; email: string; exp: number }>(token);
-      if (decoded && decoded.typ === 'magic_link' && Date.now() <= decoded.exp) {
+    if (token) {
+      const record = activeTokens.get(token);
+      if (record && isTokenValid(record)) {
         authorized = true;
-        adminEmail = decoded.email;
+        adminEmail = record.email;
+        record.used = true;
+        activeTokens.set(token, record);
         usedMagicTokens.add(token);
+      } else if (!usedMagicTokens.has(token)) {
+        const decoded = verifySignedPayload<{ typ: string; email: string; exp: number }>(token);
+        if (decoded && decoded.typ === 'magic_link' && Date.now() <= decoded.exp) {
+          authorized = true;
+          adminEmail = decoded.email;
+          usedMagicTokens.add(token);
+        }
       }
     }
-  }
 
-  if (!authorized && masterKey) {
-    if (masterKey === ADMIN_MASTER_KEY) {
-      authorized = true;
-      adminEmail = 'superadmin@daviarraes.com.br';
+    if (!authorized && masterKey) {
+      if (masterKey === ADMIN_MASTER_KEY) {
+        authorized = true;
+        adminEmail = 'admin@midecoys.studio';
+      }
     }
-  }
 
-  if (!authorized) {
-    return res.status(401).json({
-      ok: false,
-      error: 'Invalid, expired, or already-used administrator access token.',
-    });
-  }
+    if (!authorized) {
+      return res.status(401).json({
+        ok: false,
+        error: 'Invalid, expired, or already-used administrator access token.',
+      });
+    }
 
-  const now = Date.now();
-  const sessionDuration = 24 * 60 * 60 * 1000; // 24 hours
-  const expiresAt = now + sessionDuration;
-  const sessionId = signPayload({
-    typ: 'admin_session',
-    jti: crypto.randomUUID(),
-    email: adminEmail,
-    iat: now,
-    exp: expiresAt,
-  });
+    // Hydrate from Supabase BEFORE recording login audit so a cold serverless instance
+    // never writes unhydrated seed state on top of live cloud content.
+    try {
+      await cmsService.ensureFreshState(IS_SERVERLESS);
+    } catch {
+      // Non-fatal during authentication
+    }
 
-  activeSessions.set(sessionId, {
-    createdAt: now,
-    expiresAt,
-    adminEmail,
-  });
-
-  const isSecureReq = IS_PROD || req.secure || req.headers['x-forwarded-proto'] === 'https';
-  res.cookie('admin_session', sessionId, {
-    httpOnly: true,
-    secure: isSecureReq,
-    sameSite: isSecureReq ? 'none' : 'lax',
-    maxAge: sessionDuration,
-    path: '/',
-  });
-
-  cmsService.recordAuditAndRevision({
-    actor: adminEmail,
-    action: 'ADMIN_LOGIN_VERIFIED',
-    tableName: 'admin_sessions',
-    recordId: sessionId.slice(0, 8),
-    details: { method: token ? 'magic-link-token' : 'master-key' },
-  });
-
-  return res.json({
-    ok: true,
-    message: 'Administrator access verified.',
-    sessionId,
-    admin: {
+    const now = Date.now();
+    const sessionDuration = 24 * 60 * 60 * 1000; // 24 hours
+    const expiresAt = now + sessionDuration;
+    const sessionId = signPayload({
+      typ: 'admin_session',
+      jti: crypto.randomUUID(),
       email: adminEmail,
-      role: 'superadmin',
-    },
-  });
-});
+      iat: now,
+      exp: expiresAt,
+    });
+
+    activeSessions.set(sessionId, {
+      createdAt: now,
+      expiresAt,
+      adminEmail,
+    });
+
+    const isSecureReq = IS_PROD || req.secure || req.headers['x-forwarded-proto'] === 'https';
+    res.cookie('admin_session', sessionId, {
+      httpOnly: true,
+      secure: isSecureReq,
+      sameSite: isSecureReq ? 'none' : 'lax',
+      maxAge: sessionDuration,
+      path: '/',
+    });
+
+    const persistence = cmsService.getPersistenceStatus();
+    if (!persistence.configured || persistence.hydratedFromCloud) {
+      cmsService.recordAuditAndRevision({
+        actor: adminEmail,
+        action: 'ADMIN_LOGIN_VERIFIED',
+        tableName: 'admin_sessions',
+        recordId: sessionId.slice(0, 8),
+        details: { method: token ? 'magic-link-token' : 'master-key' },
+      });
+    }
+
+    return res.json({
+      ok: true,
+      message: 'Administrator access verified.',
+      sessionId,
+      admin: {
+        email: adminEmail,
+        role: 'superadmin',
+      },
+    });
+  })
+);
 
 app.get('/api/auth/me', (req: Request, res: Response) => {
   const sessionId = getSessionId(req);
@@ -424,10 +451,8 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
 // HIGH-THROUGHPUT PUBLIC CONTENT ENDPOINT (EDGE CACHE + ETag + SWR)
 // ------------------------------------------------------------------
 
-const servePublicContent = async (req: Request, res: Response) => {
-  if (IS_SERVERLESS) {
-    await cmsService.ensureFreshState();
-  }
+const servePublicContent = asyncHandler(async (req: Request, res: Response) => {
+  await cmsService.ensureFreshState(IS_SERVERLESS);
   const ifNoneMatch = req.headers['if-none-match'];
   const cached = cmsService.getCachedPublishedPayload(
     typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined
@@ -445,7 +470,7 @@ const servePublicContent = async (req: Request, res: Response) => {
 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   return res.send(cached.jsonString);
-};
+});
 
 app.get('/api/public/content', servePublicContent);
 app.get('/api/cms/public', servePublicContent);
@@ -454,7 +479,7 @@ app.get('/api/cms/public', servePublicContent);
 // PUBLIC CONTACT INQUIRY ENDPOINT (RATE-LIMITED + HONEYPOT)
 // ------------------------------------------------------------------
 
-app.post('/api/public/contact', async (req: Request, res: Response) => {
+app.post('/api/public/contact', asyncHandler(async (req: Request, res: Response) => {
   const clientIp = req.ip || req.headers['x-forwarded-for']?.toString() || 'anon-client';
   const rate = checkRateLimit(`contact:${clientIp}`, 8, 60_000);
 
@@ -491,13 +516,13 @@ app.post('/api/public/contact', async (req: Request, res: Response) => {
     message: 'Inquiry sent! I will reply within 24 business hours with tailored next steps.',
     enquiry,
   });
-});
+}));
 
 // ------------------------------------------------------------------
 // FIRST-VISIT EMAIL CAPTURE & AUTOMATED WELCOME EMAIL ENDPOINTS
 // ------------------------------------------------------------------
 
-app.post('/api/marketing/subscribe', async (req: Request, res: Response) => {
+app.post('/api/marketing/subscribe', asyncHandler(async (req: Request, res: Response) => {
   const clientIp = req.ip || req.headers['x-forwarded-for']?.toString() || 'anon-client';
   const rate = checkRateLimit(`subscribe:${clientIp}`, 10, 60_000);
 
@@ -548,9 +573,9 @@ app.post('/api/marketing/subscribe', async (req: Request, res: Response) => {
       welcome_email_status: result.subscriber.welcome_email_status,
     },
   });
-});
+}));
 
-app.get('/api/marketing/unsubscribe', async (req: Request, res: Response) => {
+app.get('/api/marketing/unsubscribe', asyncHandler(async (req: Request, res: Response) => {
   const email = String(req.query.email || '');
   if (!email) {
     return res.status(400).send('Missing email address.');
@@ -565,13 +590,13 @@ app.get('/api/marketing/unsubscribe', async (req: Request, res: Response) => {
   return res.send(
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Unsubscribed · ${safeBrand}</title></head><body style="background:#090A08;color:#F6F7F3;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;"><div style="max-width:440px;padding:32px;border:1px solid rgba(255,255,255,0.12);border-radius:20px;text-align:center;"><h1 style="color:#C5FF3D;font-size:22px;margin-top:0;">You Have Been Unsubscribed</h1><p style="color:#A0A49B;line-height:1.6;">${safeEmail} has been removed from our studio updates list.</p><a href="/" style="display:inline-block;margin-top:16px;padding:12px 24px;background:#C5FF3D;color:#090A08;border-radius:999px;text-decoration:none;font-weight:700;">Return to Portfolio</a></div></body></html>`
   );
-});
+}));
 
 // ------------------------------------------------------------------
 // WEBSITE LIVE CHAT & WHATSAPP BRIDGE ENDPOINTS
 // ------------------------------------------------------------------
 
-app.post('/api/chat/start', async (req: Request, res: Response) => {
+app.post('/api/chat/start', asyncHandler(async (req: Request, res: Response) => {
   const clientIp = req.ip || req.headers['x-forwarded-for']?.toString() || 'anon-client';
   const rate = checkRateLimit(`chat-start:${clientIp}`, 10, 60_000);
   if (!rate.allowed) {
@@ -601,7 +626,7 @@ app.post('/api/chat/start', async (req: Request, res: Response) => {
     conversation: result.conversation,
     visitorToken: result.visitorToken,
   });
-});
+}));
 
 app.get('/api/chat/:id/messages', (req: Request, res: Response) => {
   const token =
@@ -619,7 +644,7 @@ app.get('/api/chat/:id/messages', (req: Request, res: Response) => {
   return res.json({ ok: true, conversation: conv });
 });
 
-app.post('/api/chat/:id/messages', async (req: Request, res: Response) => {
+app.post('/api/chat/:id/messages', asyncHandler(async (req: Request, res: Response) => {
   const clientIp = req.ip || req.headers['x-forwarded-for']?.toString() || 'anon-client';
   const rate = checkRateLimit(`chat-msg:${clientIp}`, 25, 60_000);
   if (!rate.allowed) {
@@ -646,14 +671,14 @@ app.post('/api/chat/:id/messages', async (req: Request, res: Response) => {
   }
 
   return res.json({ ok: true, conversation: conv });
-});
+}));
 
 // Official WhatsApp Business Cloud API Webhook verification & inbound reply handler
 app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
-  const expectedVerifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || 'davi-studio-wa-verify';
+  const expectedVerifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || 'midecoys-studio-wa-verify';
 
   if (mode === 'subscribe' && token === expectedVerifyToken) {
     return res.status(200).send(challenge);
@@ -661,21 +686,21 @@ app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
   return res.status(403).json({ error: 'WhatsApp webhook verification failed.' });
 });
 
-app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
+app.post('/api/webhooks/whatsapp', asyncHandler(async (req: Request, res: Response) => {
   const result = await cmsService.handleWhatsAppInboundWebhook(req.body);
   return res.json({ ok: true, ...result });
-});
+}));
 
 // ------------------------------------------------------------------
 // PROTECTED CMS ENDPOINTS (ADMIN ONLY)
 // ------------------------------------------------------------------
 
-app.get('/api/cms/all', requireAdminAuth, async (_req: Request, res: Response) => {
+app.get('/api/cms/all', requireAdminAuth, asyncHandler(async (_req: Request, res: Response) => {
   return res.json(cmsService.getAdminState());
-});
+}));
 
 // 1. Site Settings
-app.put('/api/cms/settings', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/settings', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = SiteSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -685,10 +710,10 @@ app.put('/api/cms/settings', requireAdminAuth, async (req: Request, res: Respons
   }
   const settings = await cmsService.updateSettings(parsed.data, getActor(req));
   return res.json({ ok: true, settings });
-});
+}));
 
 // 2. Theme Settings
-app.put('/api/cms/theme', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/theme', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = ThemeSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -698,10 +723,10 @@ app.put('/api/cms/theme', requireAdminAuth, async (req: Request, res: Response) 
   }
   const theme = await cmsService.updateTheme(parsed.data, getActor(req));
   return res.json({ ok: true, theme });
-});
+}));
 
 // 3. Navigation Items
-app.post('/api/cms/navigation', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/navigation', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = NavigationItemSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -711,43 +736,46 @@ app.post('/api/cms/navigation', requireAdminAuth, async (req: Request, res: Resp
   }
   const item = await cmsService.upsertNavigationItem(parsed.data, getActor(req));
   return res.json({ ok: true, item });
-});
+}));
 
-app.delete('/api/cms/navigation/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/navigation/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteNavigationItem(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'Navigation item not found' });
   return res.json({ ok: true });
-});
+}));
 
 // 3b. Portfolio Categories CRUD, Reorder & Safe Reassignment
-app.post('/api/cms/categories', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/categories', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   try {
     const category = await cmsService.createCategory(req.body, getActor(req));
     return res.json({ ok: true, category });
   } catch (err: any) {
-    return res.status(400).json({ ok: false, error: err?.message || 'Failed to create category.' });
+    const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
+    return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to create category.' });
   }
-});
+}));
 
-app.post('/api/cms/categories/reorder', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/categories/reorder', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   try {
     const categories = await cmsService.reorderCategories(req.body.orderedIds || [], getActor(req));
     return res.json({ ok: true, categories });
   } catch (err: any) {
-    return res.status(400).json({ ok: false, error: err?.message || 'Failed to reorder categories.' });
+    const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
+    return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to reorder categories.' });
   }
-});
+}));
 
-app.put('/api/cms/categories/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/categories/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   try {
     const category = await cmsService.updateCategory(req.params.id, req.body, getActor(req));
     return res.json({ ok: true, category });
   } catch (err: any) {
-    return res.status(400).json({ ok: false, error: err?.message || 'Failed to update category.' });
+    const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
+    return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to update category.' });
   }
-});
+}));
 
-app.delete('/api/cms/categories/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/categories/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   try {
     const reassignTo =
       (req.query.reassignTo as string | undefined) ||
@@ -755,18 +783,19 @@ app.delete('/api/cms/categories/:id', requireAdminAuth, async (req: Request, res
     const result = await cmsService.deleteCategory(req.params.id, reassignTo, getActor(req));
     return res.json({ ok: true, ...result });
   } catch (err: any) {
-    return res.status(400).json({ ok: false, error: err?.message || 'Failed to delete category.' });
+    const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
+    return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to delete category.' });
   }
-});
+}));
 
 // 3c. Process Steps CRUD
-app.put('/api/cms/process-steps', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/process-steps', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const steps = await cmsService.updateProcessSteps(req.body.steps || [], getActor(req));
   return res.json({ ok: true, processSteps: steps });
-});
+}));
 
 // 4. Portfolio Projects CRUD
-app.post('/api/cms/portfolio', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/portfolio', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = PortfolioProjectSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -776,23 +805,23 @@ app.post('/api/cms/portfolio', requireAdminAuth, async (req: Request, res: Respo
   }
   const item = await cmsService.createPortfolioProject(parsed.data, getActor(req));
   return res.json({ ok: true, item });
-});
+}));
 
-app.put('/api/cms/portfolio/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/portfolio/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['year', 'order_index']);
   const item = await cmsService.updatePortfolioProject(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Portfolio item not found' });
   return res.json({ ok: true, item });
-});
+}));
 
-app.delete('/api/cms/portfolio/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/portfolio/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deletePortfolioProject(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'Portfolio item not found' });
   return res.json({ ok: true });
-});
+}));
 
 // 5. Services CRUD
-app.post('/api/cms/services', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/services', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = ServiceSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -802,23 +831,23 @@ app.post('/api/cms/services', requireAdminAuth, async (req: Request, res: Respon
   }
   const item = await cmsService.createService(parsed.data, getActor(req));
   return res.json({ ok: true, item });
-});
+}));
 
-app.put('/api/cms/services/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/services/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['starting_price', 'order_index']);
   const item = await cmsService.updateService(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Service not found' });
   return res.json({ ok: true, item });
-});
+}));
 
-app.delete('/api/cms/services/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/services/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteService(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'Service not found' });
   return res.json({ ok: true });
-});
+}));
 
 // 6. Packages CRUD
-app.post('/api/cms/packages', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/packages', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = PackageSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -828,23 +857,23 @@ app.post('/api/cms/packages', requireAdminAuth, async (req: Request, res: Respon
   }
   const item = await cmsService.createPackage(parsed.data, getActor(req));
   return res.json({ ok: true, item });
-});
+}));
 
-app.put('/api/cms/packages/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/packages/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['price', 'order_index']);
   const item = await cmsService.updatePackage(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Package not found' });
   return res.json({ ok: true, item });
-});
+}));
 
-app.delete('/api/cms/packages/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/packages/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deletePackage(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'Package not found' });
   return res.json({ ok: true });
-});
+}));
 
 // 7. FAQs CRUD
-app.post('/api/cms/faqs', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/faqs', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = FaqSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -854,23 +883,23 @@ app.post('/api/cms/faqs', requireAdminAuth, async (req: Request, res: Response) 
   }
   const item = await cmsService.createFaq(parsed.data, getActor(req));
   return res.json({ ok: true, item });
-});
+}));
 
-app.put('/api/cms/faqs/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/faqs/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['order_index']);
   const item = await cmsService.updateFaq(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'FAQ not found' });
   return res.json({ ok: true, item });
-});
+}));
 
-app.delete('/api/cms/faqs/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/faqs/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteFaq(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'FAQ not found' });
   return res.json({ ok: true });
-});
+}));
 
 // 8. Testimonials CRUD
-app.post('/api/cms/testimonials', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/testimonials', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = TestimonialSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -880,31 +909,31 @@ app.post('/api/cms/testimonials', requireAdminAuth, async (req: Request, res: Re
   }
   const item = await cmsService.createTestimonial(parsed.data, getActor(req));
   return res.json({ ok: true, item });
-});
+}));
 
-app.put('/api/cms/testimonials/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/testimonials/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['rating', 'order_index']);
   const item = await cmsService.updateTestimonial(req.params.id, patch, getActor(req));
   if (!item) return res.status(404).json({ error: 'Testimonial not found' });
   return res.json({ ok: true, item });
-});
+}));
 
-app.delete('/api/cms/testimonials/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/testimonials/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteTestimonial(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'Testimonial not found' });
   return res.json({ ok: true });
-});
+}));
 
 // 9. Inquiries Status
-app.put('/api/cms/enquiries/:id/status', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/enquiries/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const { status } = req.body;
   const enquiry = await cmsService.updateInquiryStatus(req.params.id, status, getActor(req));
   if (!enquiry) return res.status(404).json({ error: 'Inquiry not found' });
   return res.json({ ok: true, enquiry });
-});
+}));
 
 // 10. Bookings CRUD
-app.post('/api/cms/bookings', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/bookings', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = BookingSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -914,22 +943,22 @@ app.post('/api/cms/bookings', requireAdminAuth, async (req: Request, res: Respon
   }
   const booking = await cmsService.createBooking(parsed.data, getActor(req));
   return res.json({ ok: true, booking });
-});
+}));
 
-app.put('/api/cms/bookings/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/bookings/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const booking = await cmsService.updateBooking(req.params.id, req.body, getActor(req));
   if (!booking) return res.status(404).json({ error: 'Booking not found' });
   return res.json({ ok: true, booking });
-});
+}));
 
-app.delete('/api/cms/bookings/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/bookings/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteBooking(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'Booking not found' });
   return res.json({ ok: true });
-});
+}));
 
-// 11. Media Assets CRUD & Signed Private URL
-app.post('/api/cms/media', requireAdminAuth, async (req: Request, res: Response) => {
+// 11. Media Assets CRUD, Stable Private File Proxy & Signed URL
+app.post('/api/cms/media', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = MediaAssetSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -941,83 +970,98 @@ app.post('/api/cms/media', requireAdminAuth, async (req: Request, res: Response)
     const asset = await cmsService.registerMediaAsset(parsed.data, getActor(req));
     return res.json({ ok: true, asset });
   } catch (err: any) {
-    return res.status(400).json({ error: err?.message || 'File validation error.' });
+    const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
+    return res.status(isPersistence ? 503 : 400).json({ error: err?.message || 'File validation error.' });
   }
-});
+}));
 
-app.put('/api/cms/media/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.get('/api/cms/media/:id/file', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
+  const resolved = await cmsService.resolvePrivateMediaAsset(req.params.id);
+  if (!resolved) {
+    return res.status(404).json({ error: 'Private media asset not found.' });
+  }
+  if (resolved.redirectUrl) {
+    return res.redirect(302, resolved.redirectUrl);
+  }
+  if (resolved.localFilePath) {
+    return res.sendFile(resolved.localFilePath);
+  }
+  return res.status(404).json({ error: 'Media file unavailable.' });
+}));
+
+app.put('/api/cms/media/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const asset = await cmsService.updateMediaAsset(req.params.id, req.body, getActor(req));
   if (!asset) return res.status(404).json({ error: 'Media asset not found' });
   return res.json({ ok: true, asset });
-});
+}));
 
-app.delete('/api/cms/media/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/media/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteMediaAsset(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'Media asset not found' });
   return res.json({ ok: true });
-});
+}));
 
-app.post('/api/cms/media/:id/signed-url', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/media/:id/signed-url', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const signed = await cmsService.generateSignedAssetUrl(req.params.id, 3600);
   if (!signed) return res.status(404).json({ error: 'Asset not found' });
   return res.json({ ok: true, ...signed });
-});
+}));
 
 // 12. Site Statistics
-app.put('/api/cms/statistics', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/statistics', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const stats = await cmsService.updateStatistics(req.body.statistics || [], getActor(req));
   return res.json({ ok: true, statistics: stats });
-});
+}));
 
 // 12b. Pages & Page Sections (Page Builder)
-app.put('/api/cms/pages/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/pages/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const page = await cmsService.updatePage(req.params.id, req.body, getActor(req));
   if (!page) return res.status(404).json({ error: 'Page not found' });
   return res.json({ ok: true, page });
-});
+}));
 
-app.post('/api/cms/page-sections', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/page-sections', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const section = await cmsService.upsertPageSection(req.body, getActor(req));
   return res.json({ ok: true, section });
-});
+}));
 
-app.post('/api/cms/pages/:pageId/reorder-sections', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/pages/:pageId/reorder-sections', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const sections = await cmsService.reorderPageSections(req.params.pageId, req.body.orderedIds || [], getActor(req));
   return res.json({ ok: true, sections });
-});
+}));
 
 // 13. CRM Leads Management (Admin Only)
-app.post('/api/cms/crm-leads', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/crm-leads', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = CRMLeadSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid CRM lead data.', details: parsed.error.issues });
   }
   const lead = await cmsService.upsertCRMLead(parsed.data, getActor(req));
   return res.json({ ok: true, lead });
-});
+}));
 
-app.put('/api/cms/crm-leads/:id/status', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/crm-leads/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const { status, notes } = req.body;
   const lead = await cmsService.updateCRMLeadStatus(req.params.id, status, notes, getActor(req));
   if (!lead) return res.status(404).json({ error: 'CRM lead not found' });
   return res.json({ ok: true, lead });
-});
+}));
 
-app.delete('/api/cms/crm-leads/:id', requireAdminAuth, async (req: Request, res: Response) => {
+app.delete('/api/cms/crm-leads/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteCRMLead(req.params.id, getActor(req));
   if (!ok) return res.status(404).json({ error: 'CRM lead not found' });
   return res.json({ ok: true });
-});
+}));
 
 // 14. Email Marketing & Delivery Retry (Admin Only)
-app.post('/api/cms/emails/:id/retry', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/emails/:id/retry', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const log = await cmsService.retryEmailDelivery(req.params.id, getActor(req));
   if (!log) return res.status(404).json({ error: 'Email delivery log not found' });
   return res.json({ ok: true, log });
-});
+}));
 
 // 15. Owner Live Chat Inbox & WhatsApp Bridge Replies (Admin Only)
-app.post('/api/cms/chat/:id/reply', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/chat/:id/reply', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const { content } = req.body;
   if (!content || !String(content).trim()) {
     return res.status(400).json({ error: 'Reply message cannot be empty.' });
@@ -1030,9 +1074,9 @@ app.post('/api/cms/chat/:id/reply', requireAdminAuth, async (req: Request, res: 
   );
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
   return res.json({ ok: true, conversation });
-});
+}));
 
-app.put('/api/cms/chat/:id/status', requireAdminAuth, async (req: Request, res: Response) => {
+app.put('/api/cms/chat/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const { status } = req.body;
   const conversation = await cmsService.updateChatConversationStatus(
     req.params.id,
@@ -1041,16 +1085,16 @@ app.put('/api/cms/chat/:id/status', requireAdminAuth, async (req: Request, res: 
   );
   if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
   return res.json({ ok: true, conversation });
-});
+}));
 
 // 16. Revisions Rollback & Cache Revalidation
-app.post('/api/cms/revisions/:id/rollback', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/revisions/:id/rollback', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const result = await cmsService.rollbackRevision(req.params.id, getActor(req));
   if (!result.ok) return res.status(400).json(result);
   return res.json({ ok: true, entity: result.entity, state: cmsService.getAdminState() });
-});
+}));
 
-app.post('/api/cms/revalidate', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/revalidate', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   cmsService.invalidatePublicCache();
   cmsService.recordAuditAndRevision({
     actor: getActor(req),
@@ -1061,12 +1105,12 @@ app.post('/api/cms/revalidate', requireAdminAuth, async (req: Request, res: Resp
   });
   await cmsService.flushCloudPersistence();
   return res.json({ ok: true, revalidatedAt: new Date().toISOString() });
-});
+}));
 
-app.post('/api/cms/reset-defaults', requireAdminAuth, async (req: Request, res: Response) => {
+app.post('/api/cms/reset-defaults', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   await cmsService.resetToSeed(getActor(req));
   return res.json({ ok: true, message: 'Content restored to factory defaults.' });
-});
+}));
 
 // Global Express JSON error handler for API routes
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
@@ -1077,10 +1121,12 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
         error: 'Upload or request is too large. Please choose a smaller image or compress it first.',
       });
     }
-    console.error(`API error on ${req.method} ${req.path}:`, err?.message || err);
-    return res.status(err?.status || 500).json({
+    const errMsg = String(err?.message || 'Internal server error.');
+    const isPersistenceError = /Supabase|Cloud database|serverless deployments/i.test(errMsg);
+    console.error(`API error on ${req.method} ${req.path}:`, errMsg);
+    return res.status(isPersistenceError ? 503 : err?.status || 500).json({
       ok: false,
-      error: IS_PROD ? 'Internal server error.' : err?.message || 'Internal server error.',
+      error: isPersistenceError || !IS_PROD ? errMsg : 'Internal server error.',
     });
   }
   return next(err);

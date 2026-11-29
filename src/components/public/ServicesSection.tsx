@@ -6,6 +6,7 @@ import { StaggerContainer, StaggerItem } from '../motion/StaggerContainer';
 import { RevealText } from '../motion/RevealText';
 import { transitions } from '../../lib/motion/transitions';
 import { EmptyState } from '../ui/EmptyState';
+import { SectionCharacterHost } from '../motion/PeekCharacter';
 
 export interface ServicesSectionProps {
   services: ServiceItem[];
@@ -24,7 +25,7 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
   };
 
   return (
-    <section id="services" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5">
+    <section id="services" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5 overflow-x-clip">
       <div className="studio-container space-y-6 sm:space-y-10 md:space-y-12">
         {/* Section Header */}
         <div className="space-y-2 sm:space-y-3 max-w-xl">
@@ -49,23 +50,26 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
           />
         ) : (
           <StaggerContainer className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-5 items-stretch">
-            {services.map((service) => (
-              <StaggerItem key={service.id} className="h-full">
-                <motion.div
-                  role="button"
-                  tabIndex={0}
-                  whileHover={{ y: -3 }}
-                  transition={transitions.springSnappy}
-                  onClick={() => handleActivate(service)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handleActivate(service);
-                    }
-                  }}
-                  aria-label={`Request quote for ${service.title}`}
-                  className="h-full p-4 sm:p-6 rounded-2xl bg-[#151813] border border-white/10 hover:border-[#C5FF3D]/40 hover:bg-[#1B1F19] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5FF3D] transition-colors duration-200 flex flex-col justify-start gap-2.5 sm:gap-3 group cursor-pointer"
-                >
+            {services.map((service, idx) => {
+              const targetIdx = services.length >= 3 ? 2 : services.length - 1;
+              return (
+                <StaggerItem key={service.id} className="h-full relative isolate">
+                  {idx === targetIdx && <SectionCharacterHost section="services" />}
+                  <motion.div
+                    role="button"
+                    tabIndex={0}
+                    whileHover={{ y: -3 }}
+                    transition={transitions.springSnappy}
+                    onClick={() => handleActivate(service)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleActivate(service);
+                      }
+                    }}
+                    aria-label={`Request quote for ${service.title}`}
+                    className="relative z-10 h-full p-4 sm:p-6 rounded-2xl bg-[#151813] border border-white/10 hover:border-[#C5FF3D]/40 hover:bg-[#1B1F19] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5FF3D] transition-colors duration-200 flex flex-col justify-start gap-2.5 sm:gap-3 group cursor-pointer"
+                  >
                   <span className="text-[11px] font-semibold tabular-nums text-[#C5FF3D]">
                     {service.number_code}
                   </span>
@@ -77,9 +81,10 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
                   <p className="text-xs sm:text-sm text-[#A9AEA4] leading-relaxed line-clamp-2">
                     {service.description}
                   </p>
-                </motion.div>
-              </StaggerItem>
-            ))}
+                  </motion.div>
+                </StaggerItem>
+              );
+            })}
           </StaggerContainer>
         )}
       </div>

@@ -203,7 +203,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
     const whatsappPayload: BookingWhatsAppPayload = {
       phone: rawPhone,
-      brandName: settings.brand_name || 'davi.arraes',
+      brandName: settings.brand_name || 'Midecoys Photography',
       clientName: formData.client_name.trim(),
       clientEmail: formData.client_email.trim(),
       selectionType: resolved.selectionType,

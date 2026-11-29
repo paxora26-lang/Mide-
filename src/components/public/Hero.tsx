@@ -9,6 +9,7 @@ import { MagneticButton } from '../motion/MagneticButton';
 import { useMotionSettings } from '../motion/MotionProvider';
 import { transitions } from '../../lib/motion/transitions';
 import { variants } from '../../lib/motion/variants';
+import { SectionCharacterHost } from '../motion/PeekCharacter';
 
 export interface HeroProps {
   settings: SiteSettings;
@@ -28,7 +29,7 @@ export const Hero: React.FC<HeroProps> = ({
   const { isAnimated } = useMotionSettings();
 
   return (
-    <section className="relative pt-3.5 pb-8 sm:pt-8 sm:pb-20 md:pt-12 md:pb-24 overflow-hidden border-b border-white/5">
+    <section className="relative pt-3.5 pb-8 sm:pt-8 sm:pb-20 md:pt-12 md:pb-24 overflow-x-clip border-b border-white/5">
       <div className="hidden sm:block absolute top-0 right-1/4 w-[520px] h-[520px] bg-[#C5FF3D]/[0.04] rounded-full blur-[110px] pointer-events-none" />
 
       <div className="studio-container">
@@ -162,21 +163,24 @@ export const Hero: React.FC<HeroProps> = ({
           </div>
 
           {/* Right Column: Architectural Portrait Frame + Clean Stat Cards (5 columns) */}
-          <div className="lg:col-span-5 relative flex flex-col items-center lg:items-end justify-self-end w-full">
+          <div className="lg:col-span-5 relative mt-5 sm:mt-0 flex flex-col items-center lg:items-end justify-self-end w-full">
             <div className="relative w-full max-w-[295px] sm:max-w-[440px] lg:ml-auto aspect-[4/3.65] sm:aspect-[4/4.8] flex items-end justify-center lg:justify-end">
               {/* Subtle Architectural Offset Frame */}
               <div className="absolute -bottom-1.5 sm:-bottom-2 right-1 sm:right-2 w-[84%] h-[88%] rounded-2xl sm:rounded-3xl border border-[#C5FF3D]/25 bg-[#C5FF3D]/[0.04] pointer-events-none" />
 
               {/* Main Photographer Portrait */}
-              <div className="relative z-10 w-[92%] sm:w-[90%] lg:w-[92%] h-[95%] rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#151813] shadow-2xl">
-                <RevealImage
-                  src={settings.hero_image_url}
-                  alt={settings.creator_name}
-                  priority={true}
-                  containerClassName="w-full h-full"
-                  className="w-full h-full object-cover object-top filter contrast-[1.04]"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#090A08]/80 via-transparent to-transparent pointer-events-none" />
+              <div className="relative isolate z-10 w-[92%] sm:w-[90%] lg:w-[92%] h-[95%]">
+                <SectionCharacterHost section="hero" />
+                <div className="relative z-10 w-full h-full rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#151813] shadow-2xl">
+                  <RevealImage
+                    src={settings.hero_image_url}
+                    alt={settings.creator_name}
+                    priority={true}
+                    containerClassName="w-full h-full"
+                    className="w-full h-full object-cover object-top filter contrast-[1.04]"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#090A08]/80 via-transparent to-transparent pointer-events-none" />
+                </div>
               </div>
 
               {/* Badge 1 (Top Right): Circular Spinning Stamp (CMS-Editable & Toggleable) */}

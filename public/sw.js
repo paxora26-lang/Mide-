@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'midecoys-studio-v3';
+const CACHE_VERSION = 'midecoys-studio-v4';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
 const PRECACHE_ASSETS = [

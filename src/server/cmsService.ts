@@ -107,6 +107,51 @@ export function hashVisitorToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken).digest('hex');
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Deterministically converts legacy string IDs (e.g. 'case-1', 'pkg-comm-1', 'default')
+ * into valid RFC-4122 UUIDs for PostgreSQL UUID primary keys so relational mirrors
+ * never fail with PostgreSQL 22P02 errors.
+ */
+export function toStableUuid(namespace: string, rawId: string): string {
+  const clean = String(rawId || '').trim();
+  if (UUID_REGEX.test(clean)) {
+    return clean.toLowerCase();
+  }
+  const hash = crypto
+    .createHash('sha256')
+    .update(`midecoys-uuid:${namespace}:${clean || 'default'}`)
+    .digest();
+  // Set RFC-4122 version 5 and variant 1 bits
+  hash[6] = (hash[6] & 0x0f) | 0x50;
+  hash[8] = (hash[8] & 0x3f) | 0x80;
+  const hex = hash.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+const PRIVATE_BUCKET_ALLOWED_MIMES = [
+  'application/json',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/gif',
+  'image/svg+xml',
+  'application/pdf',
+];
+
+const PUBLIC_BUCKET_ALLOWED_MIMES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/svg+xml',
+  'image/gif',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
+];
+
 function isLegacyPortugueseState(state: Partial<CMSContentState>): boolean {
   const prefix = state?.settings?.hero_headline_prefix || '';
   const navFirst = state?.navigation?.[0]?.label || '';
@@ -151,6 +196,9 @@ export class CMSDataService {
 
   private initialSyncPromise: Promise<void> = Promise.resolve();
   private lastCloudSyncAt = 0;
+  private hasHydratedFromCloud = false;
+  private cloudStateVersion = 0;
+  private lastMutationActor = 'system';
   private pendingCloudUpload: Promise<void> | null = null;
   private cloudUploadDirty = false;
   private pendingCloudMirrors: Set<Promise<void>> = new Set();
@@ -159,10 +207,14 @@ export class CMSDataService {
     lastSuccessAt: string | null;
     lastError: string | null;
     inFlight: boolean;
+    engine: 'cms_app_state' | 'storage-snapshot' | 'dual' | 'local-disk';
+    version: number;
   } = {
     lastSuccessAt: null,
     lastError: null,
     inFlight: false,
+    engine: 'local-disk',
+    version: 0,
   };
 
   constructor(customStorePath?: string) {
@@ -175,8 +227,8 @@ export class CMSDataService {
   }
 
   /**
-   * Ensures both configured Supabase Storage buckets exist before uploads.
-   * Memoized per process and re-triggered automatically if a bucket-not-found error occurs.
+   * Ensures both configured Supabase Storage buckets exist AND have valid MIME allowlists
+   * (crucially allowing application/json in studio-private so cms-database-state.json never fails).
    */
   private async ensureSupabaseBuckets(force: boolean = false): Promise<void> {
     if (!this.isDefaultStore) return;
@@ -191,12 +243,58 @@ export class CMSDataService {
       try {
         const { data: bucketList, error } = await sb.storage.listBuckets();
         if (error) return;
-        const existing = new Set((bucketList || []).map((b) => b.name));
-        if (!existing.has(publicBucket)) {
-          await sb.storage.createBucket(publicBucket, { public: true }).catch(() => {});
+        const bucketMap = new Map((bucketList || []).map((b) => [b.name, b]));
+
+        const pubMeta = bucketMap.get(publicBucket);
+        if (!pubMeta) {
+          await sb.storage
+            .createBucket(publicBucket, {
+              public: true,
+              allowedMimeTypes: PUBLIC_BUCKET_ALLOWED_MIMES,
+              fileSizeLimit: 10 * 1024 * 1024,
+            })
+            .catch(() => {});
+        } else {
+          const pubMimes = Array.isArray(pubMeta.allowed_mime_types)
+            ? pubMeta.allowed_mime_types
+            : null;
+          if (
+            !pubMeta.public ||
+            (pubMimes !== null &&
+              (!pubMimes.includes('image/gif') || !pubMimes.includes('image/x-icon')))
+          ) {
+            await sb.storage
+              .updateBucket(publicBucket, {
+                public: true,
+                allowedMimeTypes: PUBLIC_BUCKET_ALLOWED_MIMES,
+                fileSizeLimit: 10 * 1024 * 1024,
+              })
+              .catch(() => {});
+          }
         }
-        if (!existing.has(privateBucket)) {
-          await sb.storage.createBucket(privateBucket, { public: false }).catch(() => {});
+
+        const privMeta = bucketMap.get(privateBucket);
+        if (!privMeta) {
+          await sb.storage
+            .createBucket(privateBucket, {
+              public: false,
+              allowedMimeTypes: PRIVATE_BUCKET_ALLOWED_MIMES,
+              fileSizeLimit: 25 * 1024 * 1024,
+            })
+            .catch(() => {});
+        } else {
+          const privMimes = Array.isArray(privMeta.allowed_mime_types)
+            ? privMeta.allowed_mime_types
+            : null;
+          if (privMimes !== null && !privMimes.includes('application/json')) {
+            await sb.storage
+              .updateBucket(privateBucket, {
+                public: false,
+                allowedMimeTypes: PRIVATE_BUCKET_ALLOWED_MIMES,
+                fileSizeLimit: 25 * 1024 * 1024,
+              })
+              .catch(() => {});
+          }
         }
       } catch {
         // Allow retry on next upload if transient network failure occurred
@@ -208,33 +306,45 @@ export class CMSDataService {
   }
 
   /**
-   * Tracks secondary Supabase relational table mirrors. On long-running Node servers
-   * these run non-blocking; on serverless runtimes flushCloudPersistence() awaits them
-   * briefly so tables stay synchronized alongside cms-database-state.json.
+   * Tracks secondary Supabase relational table mirrors. Logs any schema/constraint warnings
+   * without leaking secrets so operators can diagnose relational sync issues cleanly.
    */
-  private mirrorToSupabase(operation: () => PromiseLike<unknown>): void {
+  private mirrorToSupabase(operation: () => PromiseLike<unknown>, label?: string): void {
     if (!this.isDefaultStore) return;
     try {
       const task = Promise.resolve(operation())
         .then(
-          () => {},
-          () => {}
+          (res: any) => {
+            if (res && typeof res === 'object' && res.error) {
+              console.warn(
+                `Supabase relational mirror warning${label ? ` (${label})` : ''}:`,
+                res.error.message || res.error
+              );
+            }
+          },
+          (err: any) => {
+            console.warn(
+              `Supabase relational mirror error${label ? ` (${label})` : ''}:`,
+              err?.message || err
+            );
+          }
         )
         .finally(() => {
           this.pendingCloudMirrors.delete(task);
         });
       this.pendingCloudMirrors.add(task);
     } catch {
-      // Ignore secondary mirror failures; state snapshot + local disk remain authoritative
+      // Secondary relational mirror; authoritative state lives in cms_app_state + storage snapshot
     }
   }
 
   /**
-   * Ensures serverless runtimes hydrate the latest published snapshot from Supabase
-   * Storage so cold or parallel Lambda instances never serve or overwrite stale seed data.
+   * Ensures runtimes hydrate the latest published snapshot from Supabase
+   * so cold or parallel serverless instances never serve or overwrite stale seed data.
    */
   public async ensureFreshState(force: boolean = false): Promise<void> {
     if (!this.isDefaultStore) return;
+    if (!getSupabaseDiagnostics().configured) return;
     // Never overwrite in-flight local edits with an older remote snapshot
     if (this.pendingCloudUpload) {
       return;
@@ -242,37 +352,85 @@ export class CMSDataService {
     if (this.lastCloudSyncAt === 0) {
       await Promise.race([
         this.initialSyncPromise,
-        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+        new Promise<void>((resolve) => setTimeout(resolve, 6000)),
       ]);
       return;
     }
-    if (force || Date.now() - this.lastCloudSyncAt > 2500) {
+    const maxAgeMs = IS_SERVERLESS_RUNTIME ? 1000 : 2500;
+    if (force || Date.now() - this.lastCloudSyncAt > maxAgeMs) {
       await Promise.race([
         this.syncWithSupabaseCloud(),
-        new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+        new Promise<void>((resolve) => setTimeout(resolve, 6000)),
       ]);
     }
   }
 
   /**
-   * On serverless runtimes, waits for the serialized authoritative state snapshot upload
-   * and secondary relational table mirrors before finishing the HTTP response so every edit,
-   * image upload, and deletion persists cleanly to Supabase across cold starts.
+   * Strict Write Verification:
+   * - On serverless runtimes (Netlify/Lambda/Vercel), REJECTS mutations if Supabase is not configured
+   *   so edits are never silently lost to ephemeral /tmp storage.
+   * - Whenever Supabase IS configured (local or production), awaits the authoritative cloud commit
+   *   and THROWS if Supabase persistence fails so the CMS never returns a false HTTP 200 OK.
    */
   public async flushCloudPersistence(): Promise<void> {
-    if (!IS_SERVERLESS_RUNTIME) return;
+    if (!this.isDefaultStore) return;
+    const diag = getSupabaseDiagnostics();
+
+    if (IS_SERVERLESS_RUNTIME && !diag.configured) {
+      throw new Error(
+        `Cloud database is not configured on this deployment (missing: ${diag.missingVariables.join(', ')}). Configure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Netlify Environment Variables so CMS changes persist permanently.`
+      );
+    }
+
+    if (!diag.configured) return;
+
     if (this.pendingCloudUpload) {
+      let timedOut = false;
       await Promise.race([
         this.pendingCloudUpload,
-        new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
+        new Promise<void>((resolve) =>
+          setTimeout(() => {
+            timedOut = true;
+            resolve();
+          }, 12_000)
+        ),
       ]);
+      if (timedOut) {
+        throw new Error(
+          'Timed out waiting for Supabase to confirm the save. Please check Supabase connectivity and try again.'
+        );
+      }
     }
+
+    if (this.cloudSyncStatus.lastError) {
+      throw new Error(
+        `Changes could not be persisted to Supabase: ${this.cloudSyncStatus.lastError}`
+      );
+    }
+
     if (this.pendingCloudMirrors.size > 0) {
       await Promise.race([
         Promise.allSettled(Array.from(this.pendingCloudMirrors)),
         new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
       ]);
     }
+  }
+
+  public getPersistenceStatus() {
+    const diag = getSupabaseDiagnostics();
+    return {
+      configured: diag.configured,
+      mode: diag.mode,
+      isServerless: IS_SERVERLESS_RUNTIME,
+      hydratedFromCloud: this.hasHydratedFromCloud,
+      engine: diag.configured ? this.cloudSyncStatus.engine : 'local-disk',
+      version: this.cloudStateVersion,
+      lastSuccessAt: this.cloudSyncStatus.lastSuccessAt,
+      lastError: this.cloudSyncStatus.lastError,
+      inFlight: this.cloudSyncStatus.inFlight,
+      pendingCloudUpload: Boolean(this.pendingCloudUpload),
+      missingVariables: diag.missingVariables,
+    };
   }
 
   private applyStateMigrations(parsed: Partial<CMSContentState>): {
@@ -369,11 +527,31 @@ export class CMSDataService {
       ...parsed,
       settings: mergedSettings,
       theme: { ...base.theme, ...(parsed.theme || {}) },
+      navigation: Array.isArray(parsed.navigation) ? parsed.navigation : base.navigation,
+      pages: Array.isArray(parsed.pages) ? parsed.pages : base.pages,
+      pageSections: Array.isArray(parsed.pageSections) ? parsed.pageSections : base.pageSections,
+      mediaAssets: Array.isArray(parsed.mediaAssets) ? parsed.mediaAssets : base.mediaAssets,
+      categories: Array.isArray(parsed.categories) ? parsed.categories : base.categories,
+      portfolio: Array.isArray(parsed.portfolio) ? parsed.portfolio : base.portfolio,
+      projectImages: Array.isArray(parsed.projectImages)
+        ? parsed.projectImages
+        : base.projectImages,
+      services: Array.isArray(parsed.services) ? parsed.services : base.services,
       packages: existingPackages,
-      subscribers: parsed.subscribers || base.subscribers,
-      emailLogs: parsed.emailLogs || base.emailLogs,
-      crmLeads: parsed.crmLeads || base.crmLeads,
-      chatConversations: parsed.chatConversations || base.chatConversations,
+      faqs: Array.isArray(parsed.faqs) ? parsed.faqs : base.faqs,
+      testimonials: Array.isArray(parsed.testimonials) ? parsed.testimonials : base.testimonials,
+      processSteps: Array.isArray(parsed.processSteps) ? parsed.processSteps : base.processSteps,
+      statistics: Array.isArray(parsed.statistics) ? parsed.statistics : base.statistics,
+      enquiries: Array.isArray(parsed.enquiries) ? parsed.enquiries : base.enquiries,
+      bookings: Array.isArray(parsed.bookings) ? parsed.bookings : base.bookings,
+      subscribers: Array.isArray(parsed.subscribers) ? parsed.subscribers : base.subscribers,
+      emailLogs: Array.isArray(parsed.emailLogs) ? parsed.emailLogs : base.emailLogs,
+      crmLeads: Array.isArray(parsed.crmLeads) ? parsed.crmLeads : base.crmLeads,
+      chatConversations: Array.isArray(parsed.chatConversations)
+        ? parsed.chatConversations
+        : base.chatConversations,
+      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : base.auditLogs,
+      revisions: Array.isArray(parsed.revisions) ? parsed.revisions : base.revisions,
     };
 
     return { upgradedState, didMigrate };
@@ -383,58 +561,148 @@ export class CMSDataService {
     const sb = getSupabaseAdmin();
     if (!sb || this.pendingCloudUpload) return;
     const { privateBucket } = getSupabaseDiagnostics();
-    try {
-      const { data, error } = await sb.storage
-        .from(privateBucket)
-        .download('cms-database-state.json');
 
-      if (!error && data) {
-        const text = await data.text();
-        const remoteState = JSON.parse(text) as Partial<CMSContentState>;
-        if (remoteState && remoteState.settings && !isLegacyPortugueseState(remoteState)) {
-          // Guard again in case a local mutation began while downloading
-          if (this.pendingCloudUpload) return;
-          const { upgradedState, didMigrate } = this.applyStateMigrations({
-            ...this.state,
-            ...remoteState,
-          });
-          this.state = upgradedState;
-          this.lastCloudSyncAt = Date.now();
-          this.cloudSyncStatus = {
-            lastSuccessAt: new Date().toISOString(),
-            lastError: null,
-            inFlight: false,
-          };
-          this.invalidatePublicCache();
-          this.writeLocalFile(this.state);
-          if (didMigrate) {
-            this.enqueueCloudStateUpload();
+    let tableState: Partial<CMSContentState> | null = null;
+    let tableVersion = 0;
+    let tableUpdatedAt = 0;
+    let tableMissing = false;
+    let tableReadError: string | null = null;
+
+    let storageState: Partial<CMSContentState> | null = null;
+    let storageUpdatedAt = 0;
+    let storageMissing = false;
+    let storageReadError: string | null = null;
+
+    try {
+      const [tableResult, storageResult] = await Promise.allSettled([
+        sb
+          .from('cms_app_state')
+          .select('state_json, version, updated_at')
+          .eq('id', 'primary')
+          .maybeSingle(),
+        sb.storage.from(privateBucket).download('cms-database-state.json'),
+      ]);
+
+      // 1. Evaluate cms_app_state table read
+      if (tableResult.status === 'fulfilled') {
+        const { data, error } = tableResult.value;
+        if (!error && data && data.state_json && typeof data.state_json === 'object') {
+          tableState = data.state_json as Partial<CMSContentState>;
+          tableVersion = Number(data.version || 0);
+          tableUpdatedAt = Date.parse(
+            data.updated_at || (tableState.lastRevalidatedAt as string) || ''
+          ) || 0;
+        } else if (!error && !data) {
+          tableMissing = true;
+        } else if (error) {
+          const msg = String(error.message || '').toLowerCase();
+          if (
+            error.code === '42P01' ||
+            error.code === 'PGRST205' ||
+            msg.includes('does not exist') ||
+            msg.includes('could not find the table')
+          ) {
+            tableMissing = true;
+          } else {
+            tableReadError = error.message;
           }
-          return;
         }
+      } else {
+        tableReadError = tableResult.reason?.message || 'cms_app_state read failed';
       }
 
-      // Only upload initial state snapshot if the remote object/bucket genuinely does not exist yet.
-      // Never overwrite Supabase with cold-start seed data after a transient timeout or 5xx error!
-      const errMsg = String(error?.message || '').toLowerCase();
-      const statusCode = Number((error as any)?.statusCode || (error as any)?.status || 0);
-      const isMissingObject =
-        statusCode === 404 ||
-        errMsg.includes('not found') ||
-        errMsg.includes('does not exist') ||
-        errMsg.includes('no such');
+      // 2. Evaluate Storage snapshot read
+      if (storageResult.status === 'fulfilled') {
+        const { data, error } = storageResult.value;
+        if (!error && data) {
+          try {
+            const text = await data.text();
+            const parsed = JSON.parse(text) as Partial<CMSContentState>;
+            if (parsed && parsed.settings && !isLegacyPortugueseState(parsed)) {
+              storageState = parsed;
+              storageUpdatedAt = Date.parse(parsed.lastRevalidatedAt || '') || 0;
+            }
+          } catch (parseErr: any) {
+            storageReadError = parseErr?.message || 'Malformed cms-database-state.json';
+          }
+        } else if (error) {
+          const errMsg = String(error.message || '').toLowerCase();
+          const statusCode = Number((error as any)?.statusCode || (error as any)?.status || 0);
+          if (
+            statusCode === 404 ||
+            errMsg.includes('not found') ||
+            errMsg.includes('does not exist') ||
+            errMsg.includes('no such')
+          ) {
+            storageMissing = true;
+          } else {
+            storageReadError = error.message;
+          }
+        }
+      } else {
+        storageReadError = storageResult.reason?.message || 'Storage snapshot read failed';
+      }
+
+      // Guard again in case an admin mutation began while downloading
+      if (this.pendingCloudUpload) return;
+
+      // Pick the authoritative newest remote snapshot
+      let chosenRemote: Partial<CMSContentState> | null = null;
+      let chosenEngine: 'cms_app_state' | 'storage-snapshot' | 'dual' = 'cms_app_state';
+
+      if (tableState && storageState) {
+        if (tableUpdatedAt >= storageUpdatedAt) {
+          chosenRemote = tableState;
+          chosenEngine = 'dual';
+        } else {
+          chosenRemote = storageState;
+          chosenEngine = 'dual';
+        }
+      } else if (tableState) {
+        chosenRemote = tableState;
+        chosenEngine = 'cms_app_state';
+      } else if (storageState) {
+        chosenRemote = storageState;
+        chosenEngine = 'storage-snapshot';
+      }
+
+      if (chosenRemote && chosenRemote.settings && !isLegacyPortugueseState(chosenRemote)) {
+        const { upgradedState, didMigrate } = this.applyStateMigrations(chosenRemote);
+        this.state = upgradedState;
+        this.hasHydratedFromCloud = true;
+        this.cloudStateVersion = Math.max(this.cloudStateVersion, tableVersion);
+        this.lastCloudSyncAt = Date.now();
+        this.cloudSyncStatus = {
+          lastSuccessAt: new Date().toISOString(),
+          lastError: null,
+          inFlight: false,
+          engine: chosenEngine,
+          version: this.cloudStateVersion,
+        };
+        this.invalidatePublicCache();
+        this.writeLocalFile(this.state);
+        // Backfill the other cloud engine or persist schema migrations if needed
+        if (didMigrate || (tableState && storageMissing) || (storageState && tableMissing)) {
+          this.enqueueCloudStateUpload();
+        }
+        return;
+      }
 
       this.lastCloudSyncAt = Date.now();
-      if (isMissingObject) {
+      // ONLY seed cloud state if BOTH remote engines are explicitly confirmed empty with zero read errors.
+      // NEVER overwrite Supabase with cold-start INITIAL_CONTENT after a transient network/5xx error!
+      if (tableMissing && storageMissing && !tableReadError && !storageReadError) {
         await this.ensureSupabaseBuckets(true);
+        this.hasHydratedFromCloud = true;
         this.enqueueCloudStateUpload();
-      } else if (error) {
-        this.cloudSyncStatus.lastError = error.message || 'Could not download remote CMS state.';
+      } else if (tableReadError || storageReadError) {
+        this.cloudSyncStatus.lastError =
+          tableReadError || storageReadError || 'Could not download remote CMS state.';
       }
     } catch (err: any) {
       this.lastCloudSyncAt = Date.now();
-      this.cloudSyncStatus.lastError = err?.message || 'Supabase cloud sync temporarily unreachable.';
-      // Non-fatal fallback to local disk store without overwriting remote data
+      this.cloudSyncStatus.lastError =
+        err?.message || 'Supabase cloud sync temporarily unreachable.';
     }
   }
 
@@ -544,26 +812,13 @@ export class CMSDataService {
     let storageError: string | undefined;
 
     try {
+      await this.ensureSupabaseBuckets(true);
       const { data: bucketList, error: bErr } = await sb.storage.listBuckets();
       if (bErr) {
         storageError = bErr.message;
       } else {
         buckets = (bucketList || []).map((b) => b.name);
         storageOk = true;
-
-        // Auto-provision required buckets if missing
-        if (!buckets.includes(diagnostics.publicBucket)) {
-          const { error: pubErr } = await sb.storage.createBucket(diagnostics.publicBucket, {
-            public: true,
-          });
-          if (!pubErr) buckets.push(diagnostics.publicBucket);
-        }
-        if (!buckets.includes(diagnostics.privateBucket)) {
-          const { error: privErr } = await sb.storage.createBucket(diagnostics.privateBucket, {
-            public: false,
-          });
-          if (!privErr) buckets.push(diagnostics.privateBucket);
-        }
       }
 
       const { data: files, error: fErr } = await sb.storage
@@ -572,7 +827,7 @@ export class CMSDataService {
       if (!fErr && Array.isArray(files)) {
         stateFileSynced = files.some((f) => f.name === 'cms-database-state.json');
       }
-      if (!stateFileSynced) {
+      if (!stateFileSynced && this.hasHydratedFromCloud) {
         const { error: upErr } = await sb.storage
           .from(diagnostics.privateBucket)
           .upload('cms-database-state.json', Buffer.from(JSON.stringify(this.state, null, 2)), {
@@ -590,6 +845,7 @@ export class CMSDataService {
     }
 
     const tableNames = [
+      'cms_app_state',
       'site_settings',
       'theme_settings',
       'portfolio_categories',
@@ -638,10 +894,10 @@ export class CMSDataService {
         const raw = fs.readFileSync(this.persistPath, 'utf-8');
         const parsed = JSON.parse(raw) as Partial<CMSContentState>;
 
-        // Automatically upgrade legacy Portuguese seed state to the English localization
+        // Automatically upgrade legacy Portuguese seed state locally WITHOUT overwriting Supabase cloud
         if (isLegacyPortugueseState(parsed)) {
           const upgraded = JSON.parse(JSON.stringify(INITIAL_CONTENT)) as CMSContentState;
-          this.saveToDisk(upgraded);
+          this.writeLocalFile(upgraded);
           return upgraded;
         }
 
@@ -652,8 +908,11 @@ export class CMSDataService {
     } catch (err) {
       console.warn('Warning loading CMS store from disk, initializing from seed:', err);
     }
+    // CRITICAL: NEVER call saveToDisk() / enqueueCloudStateUpload() on cold boot!
+    // On serverless cold starts, /tmp does not exist yet — uploading INITIAL_CONTENT here
+    // would immediately overwrite production data in Supabase before syncWithSupabaseCloud() reads it.
     const fresh = JSON.parse(JSON.stringify(INITIAL_CONTENT)) as CMSContentState;
-    this.saveToDisk(fresh);
+    this.writeLocalFile(fresh);
     return fresh;
   }
 
@@ -694,32 +953,87 @@ export class CMSDataService {
         await this.ensureSupabaseBuckets();
         while (this.cloudUploadDirty) {
           this.cloudUploadDirty = false;
-          const payloadBuffer = Buffer.from(JSON.stringify(this.state, null, 2));
-          let { error } = await sb.storage
-            .from(privateBucket)
-            .upload('cms-database-state.json', payloadBuffer, {
+          const nowIso = new Date().toISOString();
+          this.cloudStateVersion += 1;
+          const version = this.cloudStateVersion;
+          const snapshotClone = JSON.parse(JSON.stringify(this.state)) as CMSContentState;
+          const payloadBuffer = Buffer.from(JSON.stringify(snapshotClone, null, 2));
+
+          // Dual-engine authoritative write:
+          // Engine A: public.cms_app_state (PostgreSQL JSONB table)
+          // Engine B: studio-private/cms-database-state.json (Supabase Storage snapshot)
+          let tableOk = false;
+          let tableError: string | null = null;
+          let storageOk = false;
+          let storageError: string | null = null;
+
+          const uploadSnapshot = async () =>
+            sb.storage.from(privateBucket).upload('cms-database-state.json', payloadBuffer, {
               contentType: 'application/json',
               upsert: true,
             });
 
-          if (error && /bucket.*not found/i.test(error.message || '')) {
-            await this.ensureSupabaseBuckets(true);
-            const retry = await sb.storage
-              .from(privateBucket)
-              .upload('cms-database-state.json', payloadBuffer, {
-                contentType: 'application/json',
-                upsert: true,
-              });
-            error = retry.error;
+          const [tableRes, storageRes] = await Promise.allSettled([
+            sb.from('cms_app_state').upsert({
+              id: 'primary',
+              state_json: snapshotClone,
+              version,
+              updated_by: this.lastMutationActor,
+              updated_at: nowIso,
+            }),
+            uploadSnapshot(),
+          ]);
+
+          if (tableRes.status === 'fulfilled') {
+            if (!tableRes.value.error) {
+              tableOk = true;
+            } else {
+              tableError = tableRes.value.error.message;
+            }
+          } else {
+            tableError = tableRes.reason?.message || 'cms_app_state upsert error';
           }
 
-          if (error) {
-            this.cloudSyncStatus.lastError = error.message || 'Failed to upload CMS snapshot to Supabase.';
-            console.warn('Supabase state snapshot upload warning:', this.cloudSyncStatus.lastError);
+          if (storageRes.status === 'fulfilled') {
+            let sErr = storageRes.value.error;
+            if (
+              sErr &&
+              (/bucket.*not found/i.test(sErr.message || '') ||
+                /mime type.*not supported/i.test(sErr.message || ''))
+            ) {
+              await this.ensureSupabaseBuckets(true);
+              const retry = await uploadSnapshot();
+              sErr = retry.error;
+            }
+            if (!sErr) {
+              storageOk = true;
+            } else {
+              storageError = sErr.message;
+            }
           } else {
+            storageError = storageRes.reason?.message || 'Storage snapshot upload error';
+          }
+
+          if (tableOk || storageOk) {
             this.lastCloudSyncAt = Date.now();
-            this.cloudSyncStatus.lastSuccessAt = new Date().toISOString();
-            this.cloudSyncStatus.lastError = null;
+            this.hasHydratedFromCloud = true;
+            this.cloudSyncStatus = {
+              lastSuccessAt: nowIso,
+              lastError: null,
+              inFlight: true,
+              engine: tableOk && storageOk ? 'dual' : tableOk ? 'cms_app_state' : 'storage-snapshot',
+              version,
+            };
+          } else {
+            const combined = [
+              tableError ? `DB table: ${tableError}` : null,
+              storageError ? `Storage: ${storageError}` : null,
+            ]
+              .filter(Boolean)
+              .join(' | ');
+            this.cloudSyncStatus.lastError =
+              combined || 'Failed to persist CMS state to Supabase.';
+            console.warn('Supabase authoritative sync failure:', this.cloudSyncStatus.lastError);
           }
         }
       } catch (err: any) {
@@ -737,7 +1051,10 @@ export class CMSDataService {
     this.pendingCloudUpload = runLoop();
   }
 
-  private saveToDisk(nextState: CMSContentState = this.state): void {
+  private saveToDisk(nextState: CMSContentState = this.state, actor?: string): void {
+    if (actor) {
+      this.lastMutationActor = actor;
+    }
     this.invalidatePublicCache();
     this.writeLocalFile(nextState);
     this.lastCloudSyncAt = Date.now();
@@ -794,36 +1111,34 @@ export class CMSDataService {
     }
 
     this.state.lastRevalidatedAt = now;
-    this.saveToDisk();
+    this.saveToDisk(this.state, params.actor);
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      sb.from('admin_audit_logs')
-        .insert({
-          actor: audit.actor,
-          action: audit.action,
-          table_name: audit.table_name,
-          record_id: audit.record_id,
-          details: audit.details,
-        })
-        .then(
-          () => {},
-          () => {}
-        );
+      this.mirrorToSupabase(
+        () =>
+          sb.from('admin_audit_logs').insert({
+            actor: audit.actor,
+            action: audit.action,
+            table_name: audit.table_name,
+            record_id: audit.record_id,
+            details: audit.details,
+          }),
+        'admin_audit_logs'
+      );
 
       if (revision) {
-        sb.from('content_revisions')
-          .insert({
-            entity: revision.entity,
-            record_id: revision.record_id,
-            snapshot: revision.snapshot,
-            editor: revision.editor,
-            summary: revision.summary,
-          })
-          .then(
-            () => {},
-            () => {}
-          );
+        this.mirrorToSupabase(
+          () =>
+            sb.from('content_revisions').insert({
+              entity: revision.entity,
+              record_id: revision.record_id,
+              snapshot: revision.snapshot,
+              editor: revision.editor,
+              summary: revision.summary,
+            }),
+          'content_revisions'
+        );
       }
     }
 
@@ -927,11 +1242,13 @@ export class CMSDataService {
    */
   public getAdminState(): CMSContentState & {
     diagnostics: ReturnType<typeof getSupabaseDiagnostics>;
+    persistence: ReturnType<CMSDataService['getPersistenceStatus']>;
     metrics: ReturnType<CMSDataService['getHealthAndMetrics']>;
   } {
     return {
       ...this.state,
       diagnostics: getSupabaseDiagnostics(),
+      persistence: this.getPersistenceStatus(),
       metrics: this.getHealthAndMetrics(),
     };
   }
@@ -996,7 +1313,40 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('site_settings').upsert(this.state.settings));
+      const s = this.state.settings;
+      this.mirrorToSupabase(
+        () =>
+          sb.from('site_settings').upsert({
+            id: toStableUuid('site_settings', s.id || 'default'),
+            brand_name: s.brand_name,
+            creator_name: s.creator_name,
+            creator_role: s.creator_role,
+            location: s.location,
+            availability_status: s.availability_status,
+            hero_headline_prefix: s.hero_headline_prefix,
+            hero_headline_highlight: s.hero_headline_highlight,
+            hero_subtitle: s.hero_subtitle,
+            hero_image_url: s.hero_image_url,
+            studio_image_url: s.studio_image_url,
+            about_headline: s.about_headline,
+            about_bio: s.about_bio,
+            about_experience_years: s.about_experience_years,
+            about_completed_projects: s.about_completed_projects,
+            about_satisfaction_rate: s.about_satisfaction_rate,
+            about_awards_count: s.about_awards_count,
+            contact_email: s.contact_email,
+            contact_whatsapp: s.contact_whatsapp,
+            contact_instagram: s.contact_instagram,
+            contact_location_text: s.contact_location_text,
+            currency_symbol: s.currency_symbol,
+            seo_title: s.seo_title,
+            seo_description: s.seo_description,
+            seo_og_image: s.seo_og_image,
+            section_order: s.section_order,
+            updated_at: s.updated_at,
+          }),
+        'site_settings'
+      );
     }
 
     this.recordAuditAndRevision({
@@ -1021,7 +1371,26 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('theme_settings').upsert(this.state.theme));
+      const t = this.state.theme;
+      this.mirrorToSupabase(
+        () =>
+          sb.from('theme_settings').upsert({
+            id: toStableUuid('theme_settings', t.id || 'default'),
+            background_primary: t.background_primary,
+            background_secondary: t.background_secondary,
+            card_surface: t.card_surface,
+            text_primary: t.text_primary,
+            text_muted: t.text_muted,
+            accent_primary: t.accent_primary,
+            font_display: t.font_display,
+            font_body: t.font_body,
+            button_style: t.button_style,
+            card_radius: t.card_radius,
+            spacing_preset: t.spacing_preset,
+            updated_at: t.updated_at,
+          }),
+        'theme_settings'
+      );
     }
 
     this.recordAuditAndRevision({
@@ -1072,14 +1441,16 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('navigation_items').upsert({
-          id: record.id,
-          label: record.label,
-          url: record.url,
-          position: record.position,
-          visibility: record.visibility,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('navigation_items').upsert({
+            id: toStableUuid('navigation_items', record.id),
+            label: record.label,
+            url: record.url,
+            position: record.position,
+            visibility: record.visibility,
+          }),
+        'navigation_items'
       );
     }
 
@@ -1102,7 +1473,10 @@ export class CMSDataService {
     this.state.navigation = this.state.navigation.filter((n) => n.id !== id);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('navigation_items').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('navigation_items').delete().eq('id', toStableUuid('navigation_items', id)),
+        'navigation_items'
+      );
     }
     this.recordAuditAndRevision({
       actor,
@@ -1152,25 +1526,27 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('portfolio_projects').upsert({
-          id: newItem.id,
-          slug: newItem.slug,
-          title: newItem.title,
-          category_name: newItem.category,
-          client: newItem.client,
-          year: newItem.year,
-          cover_image: newItem.cover_image,
-          summary: newItem.summary,
-          description: newItem.description,
-          deliverables: newItem.deliverables,
-          metrics_badge: newItem.metrics_badge,
-          camera_gear: newItem.camera_gear,
-          status: newItem.status,
-          published: newItem.published,
-          featured: newItem.featured,
-          order_index: newItem.order_index,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('portfolio_projects').upsert({
+            id: toStableUuid('portfolio_projects', newItem.id),
+            slug: newItem.slug,
+            title: newItem.title,
+            category_name: newItem.category,
+            client: newItem.client,
+            year: newItem.year,
+            cover_image: newItem.cover_image,
+            summary: newItem.summary,
+            description: newItem.description,
+            deliverables: newItem.deliverables,
+            metrics_badge: newItem.metrics_badge,
+            camera_gear: newItem.camera_gear,
+            status: newItem.status,
+            published: newItem.published,
+            featured: newItem.featured,
+            order_index: newItem.order_index,
+          }),
+        'portfolio_projects'
       );
     }
 
@@ -1211,10 +1587,10 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb
-          .from('portfolio_projects')
-          .update({
+      this.mirrorToSupabase(
+        () =>
+          sb.from('portfolio_projects').upsert({
+            id: toStableUuid('portfolio_projects', updated.id),
             title: updated.title,
             slug: updated.slug,
             category_name: updated.category,
@@ -1230,8 +1606,8 @@ export class CMSDataService {
             published: updated.published,
             featured: updated.featured,
             order_index: updated.order_index,
-          })
-          .eq('id', id)
+          }),
+        'portfolio_projects'
       );
     }
 
@@ -1256,7 +1632,10 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('portfolio_projects').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('portfolio_projects').delete().eq('id', toStableUuid('portfolio_projects', id)),
+        'portfolio_projects'
+      );
     }
 
     this.recordAuditAndRevision({
@@ -1295,22 +1674,24 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('services').upsert({
-          id: newItem.id,
-          number_code: newItem.number_code,
-          title: newItem.title,
-          description: newItem.description,
-          deliverables_summary: newItem.deliverables_summary,
-          icon: newItem.icon,
-          features: newItem.features,
-          tags: newItem.tags,
-          turnaround_weeks: newItem.turnaround_weeks,
-          starting_price: newItem.starting_price,
-          order_index: newItem.order_index,
-          visibility: newItem.visibility,
-          published: newItem.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('services').upsert({
+            id: toStableUuid('services', newItem.id),
+            number_code: newItem.number_code,
+            title: newItem.title,
+            description: newItem.description,
+            deliverables_summary: newItem.deliverables_summary,
+            icon: newItem.icon,
+            features: newItem.features,
+            tags: newItem.tags,
+            turnaround_weeks: newItem.turnaround_weeks,
+            starting_price: newItem.starting_price,
+            order_index: newItem.order_index,
+            visibility: newItem.visibility,
+            published: newItem.published,
+          }),
+        'services'
       );
     }
 
@@ -1335,22 +1716,24 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('services').upsert({
-          id: updated.id,
-          number_code: updated.number_code,
-          title: updated.title,
-          description: updated.description,
-          deliverables_summary: updated.deliverables_summary,
-          icon: updated.icon,
-          features: updated.features,
-          tags: updated.tags,
-          turnaround_weeks: updated.turnaround_weeks,
-          starting_price: updated.starting_price,
-          order_index: updated.order_index,
-          visibility: updated.visibility,
-          published: updated.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('services').upsert({
+            id: toStableUuid('services', updated.id),
+            number_code: updated.number_code,
+            title: updated.title,
+            description: updated.description,
+            deliverables_summary: updated.deliverables_summary,
+            icon: updated.icon,
+            features: updated.features,
+            tags: updated.tags,
+            turnaround_weeks: updated.turnaround_weeks,
+            starting_price: updated.starting_price,
+            order_index: updated.order_index,
+            visibility: updated.visibility,
+            published: updated.published,
+          }),
+        'services'
       );
     }
 
@@ -1373,7 +1756,10 @@ export class CMSDataService {
     this.state.services = this.state.services.filter((s) => s.id !== id);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('services').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('services').delete().eq('id', toStableUuid('services', id)),
+        'services'
+      );
     }
     this.recordAuditAndRevision({
       actor,
@@ -1412,22 +1798,24 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('packages').upsert({
-          id: newItem.id,
-          name: newItem.name,
-          subtitle: newItem.subtitle,
-          timeframe_label: newItem.timeframe_label,
-          price: newItem.price,
-          currency: newItem.currency,
-          installments_label: newItem.installments_label,
-          cash_discount_label: newItem.cash_discount_label,
-          features: newItem.features,
-          is_popular: newItem.is_popular,
-          cta_text: newItem.cta_text,
-          order_index: newItem.order_index,
-          published: newItem.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('packages').upsert({
+            id: toStableUuid('packages', newItem.id),
+            name: newItem.name,
+            subtitle: newItem.subtitle,
+            timeframe_label: newItem.timeframe_label,
+            price: newItem.price,
+            currency: newItem.currency,
+            installments_label: newItem.installments_label,
+            cash_discount_label: newItem.cash_discount_label,
+            features: newItem.features,
+            is_popular: newItem.is_popular,
+            cta_text: newItem.cta_text,
+            order_index: newItem.order_index,
+            published: newItem.published,
+          }),
+        'packages'
       );
     }
 
@@ -1473,22 +1861,24 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('packages').upsert({
-          id: updated.id,
-          name: updated.name,
-          subtitle: updated.subtitle,
-          timeframe_label: updated.timeframe_label,
-          price: updated.price,
-          currency: updated.currency,
-          installments_label: updated.installments_label,
-          cash_discount_label: updated.cash_discount_label,
-          features: updated.features,
-          is_popular: updated.is_popular,
-          cta_text: updated.cta_text,
-          order_index: updated.order_index,
-          published: updated.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('packages').upsert({
+            id: toStableUuid('packages', updated.id),
+            name: updated.name,
+            subtitle: updated.subtitle,
+            timeframe_label: updated.timeframe_label,
+            price: updated.price,
+            currency: updated.currency,
+            installments_label: updated.installments_label,
+            cash_discount_label: updated.cash_discount_label,
+            features: updated.features,
+            is_popular: updated.is_popular,
+            cta_text: updated.cta_text,
+            order_index: updated.order_index,
+            published: updated.published,
+          }),
+        'packages'
       );
     }
 
@@ -1511,7 +1901,10 @@ export class CMSDataService {
     this.state.packages = this.state.packages.filter((p) => p.id !== id);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('packages').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('packages').delete().eq('id', toStableUuid('packages', id)),
+        'packages'
+      );
     }
     this.recordAuditAndRevision({
       actor,
@@ -1539,15 +1932,17 @@ export class CMSDataService {
     this.state.faqs.push(newItem);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('faqs').upsert({
-          id: newItem.id,
-          question: newItem.question,
-          answer: newItem.answer,
-          order_index: newItem.order_index,
-          visibility: newItem.visibility,
-          published: newItem.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('faqs').upsert({
+            id: toStableUuid('faqs', newItem.id),
+            question: newItem.question,
+            answer: newItem.answer,
+            order_index: newItem.order_index,
+            visibility: newItem.visibility,
+            published: newItem.published,
+          }),
+        'faqs'
       );
     }
     this.recordAuditAndRevision({
@@ -1569,15 +1964,17 @@ export class CMSDataService {
     this.state.faqs[idx] = updated;
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('faqs').upsert({
-          id: updated.id,
-          question: updated.question,
-          answer: updated.answer,
-          order_index: updated.order_index,
-          visibility: updated.visibility,
-          published: updated.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('faqs').upsert({
+            id: toStableUuid('faqs', updated.id),
+            question: updated.question,
+            answer: updated.answer,
+            order_index: updated.order_index,
+            visibility: updated.visibility,
+            published: updated.published,
+          }),
+        'faqs'
       );
     }
     this.recordAuditAndRevision({
@@ -1598,7 +1995,10 @@ export class CMSDataService {
     this.state.faqs = this.state.faqs.filter((f) => f.id !== id);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('faqs').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('faqs').delete().eq('id', toStableUuid('faqs', id)),
+        'faqs'
+      );
     }
     this.recordAuditAndRevision({
       actor,
@@ -1640,21 +2040,23 @@ export class CMSDataService {
     this.state.testimonials.push(newItem);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('testimonials').upsert({
-          id: newItem.id,
-          quote: newItem.quote,
-          client_name: newItem.client_name,
-          client_role: newItem.client_role,
-          client_company: newItem.client_company,
-          rating: newItem.rating,
-          category_tag: newItem.category_tag,
-          avatar_initials: newItem.avatar_initials,
-          consent_status: newItem.consent_status,
-          order_index: newItem.order_index,
-          visibility: newItem.visibility,
-          published: newItem.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('testimonials').upsert({
+            id: toStableUuid('testimonials', newItem.id),
+            quote: newItem.quote,
+            client_name: newItem.client_name,
+            client_role: newItem.client_role,
+            client_company: newItem.client_company,
+            rating: newItem.rating,
+            category_tag: newItem.category_tag,
+            avatar_initials: newItem.avatar_initials,
+            consent_status: newItem.consent_status,
+            order_index: newItem.order_index,
+            visibility: newItem.visibility,
+            published: newItem.published,
+          }),
+        'testimonials'
       );
     }
     this.recordAuditAndRevision({
@@ -1680,21 +2082,23 @@ export class CMSDataService {
     this.state.testimonials[idx] = updated;
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('testimonials').upsert({
-          id: updated.id,
-          quote: updated.quote,
-          client_name: updated.client_name,
-          client_role: updated.client_role,
-          client_company: updated.client_company,
-          rating: updated.rating,
-          category_tag: updated.category_tag,
-          avatar_initials: updated.avatar_initials,
-          consent_status: updated.consent_status,
-          order_index: updated.order_index,
-          visibility: updated.visibility,
-          published: updated.published,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('testimonials').upsert({
+            id: toStableUuid('testimonials', updated.id),
+            quote: updated.quote,
+            client_name: updated.client_name,
+            client_role: updated.client_role,
+            client_company: updated.client_company,
+            rating: updated.rating,
+            category_tag: updated.category_tag,
+            avatar_initials: updated.avatar_initials,
+            consent_status: updated.consent_status,
+            order_index: updated.order_index,
+            visibility: updated.visibility,
+            published: updated.published,
+          }),
+        'testimonials'
       );
     }
     this.recordAuditAndRevision({
@@ -1715,7 +2119,10 @@ export class CMSDataService {
     this.state.testimonials = this.state.testimonials.filter((t) => t.id !== id);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('testimonials').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('testimonials').delete().eq('id', toStableUuid('testimonials', id)),
+        'testimonials'
+      );
     }
     this.recordAuditAndRevision({
       actor,
@@ -1776,19 +2183,21 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('inquiries').insert({
-          id: enquiry.id,
-          client_name: enquiry.client_name,
-          client_email: enquiry.client_email,
-          phone: enquiry.phone,
-          session_type: enquiry.session_type,
-          project_type: enquiry.project_type,
-          date_preference: enquiry.date_preference,
-          budget_range: enquiry.budget_range,
-          message: enquiry.message,
-          status: enquiry.status,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('inquiries').insert({
+            id: toStableUuid('inquiries', enquiry.id),
+            client_name: enquiry.client_name,
+            client_email: enquiry.client_email,
+            phone: enquiry.phone,
+            session_type: enquiry.session_type,
+            project_type: enquiry.project_type,
+            date_preference: enquiry.date_preference,
+            budget_range: enquiry.budget_range,
+            message: enquiry.message,
+            status: enquiry.status,
+          }),
+        'inquiries'
       );
     }
 
@@ -1890,7 +2299,10 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('inquiries').update({ status }).eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('inquiries').update({ status }).eq('id', toStableUuid('inquiries', id)),
+        'inquiries'
+      );
     }
 
     this.recordAuditAndRevision({
@@ -1924,18 +2336,20 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('bookings').upsert({
-          id: newBooking.id,
-          client_reference: newBooking.client_reference,
-          client_email: newBooking.client_email,
-          service_id: newBooking.service_id,
-          service_name: newBooking.service_name,
-          package_name: newBooking.package_name,
-          requested_date: newBooking.requested_date,
-          status: newBooking.status,
-          notes: newBooking.notes,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('bookings').upsert({
+            id: toStableUuid('bookings', newBooking.id),
+            client_reference: newBooking.client_reference,
+            client_email: newBooking.client_email,
+            service_id: newBooking.service_id ? toStableUuid('services', newBooking.service_id) : null,
+            service_name: newBooking.service_name,
+            package_name: newBooking.package_name,
+            requested_date: newBooking.requested_date,
+            status: newBooking.status,
+            notes: newBooking.notes,
+          }),
+        'bookings'
       );
     }
 
@@ -1968,18 +2382,20 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('bookings').upsert({
-          id: updated.id,
-          client_reference: updated.client_reference,
-          client_email: updated.client_email,
-          service_id: updated.service_id,
-          service_name: updated.service_name,
-          package_name: updated.package_name,
-          requested_date: updated.requested_date,
-          status: updated.status,
-          notes: updated.notes,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('bookings').upsert({
+            id: toStableUuid('bookings', updated.id),
+            client_reference: updated.client_reference,
+            client_email: updated.client_email,
+            service_id: updated.service_id ? toStableUuid('services', updated.service_id) : null,
+            service_name: updated.service_name,
+            package_name: updated.package_name,
+            requested_date: updated.requested_date,
+            status: updated.status,
+            notes: updated.notes,
+          }),
+        'bookings'
       );
     }
 
@@ -2002,7 +2418,10 @@ export class CMSDataService {
     this.state.bookings = this.state.bookings.filter((b) => b.id !== id);
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('bookings').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('bookings').delete().eq('id', toStableUuid('bookings', id)),
+        'bookings'
+      );
     }
     this.recordAuditAndRevision({
       actor,
@@ -2017,6 +2436,55 @@ export class CMSDataService {
   }
 
   // 11. Media Assets Management
+  public isMediaUrlReferenced(url: string): { referenced: boolean; locations: string[] } {
+    const clean = (url || '').trim();
+    if (!clean) return { referenced: false, locations: [] };
+    const locations: string[] = [];
+
+    const settingsImageFields: Array<keyof SiteSettings> = [
+      'logo_url',
+      'footer_logo_url',
+      'hero_image_url',
+      'studio_image_url',
+      'about_image_url',
+      'og_image',
+    ];
+    for (const field of settingsImageFields) {
+      if (String(this.state.settings[field] || '').trim() === clean) {
+        locations.push(`settings.${field}`);
+      }
+    }
+
+    for (const project of this.state.portfolio) {
+      if ((project.cover_image || '').trim() === clean) {
+        locations.push(`portfolio:${project.id}:cover_image`);
+      }
+      if (Array.isArray(project.gallery_images) && project.gallery_images.some((img) => img.trim() === clean)) {
+        locations.push(`portfolio:${project.id}:gallery_images`);
+      }
+    }
+
+    for (const category of this.state.categories) {
+      if ((category.cover_image || '').trim() === clean) {
+        locations.push(`category:${category.id}:cover_image`);
+      }
+    }
+
+    for (const service of this.state.services) {
+      if ((service.image_url || '').trim() === clean) {
+        locations.push(`service:${service.id}:image_url`);
+      }
+    }
+
+    for (const testimonial of this.state.testimonials) {
+      if ((testimonial.photo_url || '').trim() === clean) {
+        locations.push(`testimonial:${testimonial.id}:photo_url`);
+      }
+    }
+
+    return { referenced: locations.length > 0, locations };
+  }
+
   public async registerMediaAsset(asset: Partial<MediaAsset>, actor: string): Promise<MediaAsset> {
     let resolvedUrl = (asset.url || '/assets/studio/case-marete.svg').trim();
     let resolvedMime = asset.mime_type || 'image/webp';
@@ -2025,6 +2493,7 @@ export class CMSDataService {
     const { publicBucket, privateBucket } = getSupabaseDiagnostics();
     const bucketName = isPrivate ? privateBucket : publicBucket;
     const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+    const assetId = asset.id || `asset-${uniqueSuffix}`;
     const sanitizedBase = (asset.storage_path || `photo-${uniqueSuffix}.webp`)
       .replace(/^(portfolio-public|studio-private)\//, '')
       .replace(/[^a-zA-Z0-9._/-]/g, '-');
@@ -2048,71 +2517,69 @@ export class CMSDataService {
       }
 
       let uploadedToCloud = false;
-      if (this.isDefaultStore) {
-        const sb = getSupabaseAdmin();
-        if (sb) {
-          try {
-            await this.ensureSupabaseBuckets();
-            let { error } = await sb.storage.from(bucketName).upload(rawPath, buf, {
-              contentType: resolvedMime,
-              upsert: true,
-            });
-            if (error && /bucket.*not found/i.test(error.message || '')) {
-              await this.ensureSupabaseBuckets(true);
-              const retry = await sb.storage.from(bucketName).upload(rawPath, buf, {
-                contentType: resolvedMime,
-                upsert: true,
-              });
-              error = retry.error;
-            }
-            if (!error) {
-              if (!isPrivate) {
-                const pub = sb.storage.from(bucketName).getPublicUrl(rawPath);
-                if (pub?.data?.publicUrl) {
-                  resolvedUrl = pub.data.publicUrl;
-                  uploadedToCloud = true;
-                }
-              } else {
-                const signed = await sb.storage.from(bucketName).createSignedUrl(rawPath, 86400);
-                if (!signed.error && signed.data?.signedUrl) {
-                  resolvedUrl = signed.data.signedUrl;
-                  uploadedToCloud = true;
-                }
-              }
-            } else {
-              console.warn('Supabase media upload warning:', error.message);
-            }
-          } catch (err: any) {
-            console.warn('Supabase media upload error:', err?.message || err);
+      const sb = this.isDefaultStore ? getSupabaseAdmin() : null;
+      if (sb) {
+        await this.ensureSupabaseBuckets();
+        let uploadRes = await sb.storage.from(bucketName).upload(rawPath, buf, {
+          contentType: resolvedMime,
+          upsert: true,
+        });
+        if (
+          uploadRes.error &&
+          (/bucket.*not found/i.test(uploadRes.error.message || '') ||
+            /mime.*type.*not.*supported/i.test(uploadRes.error.message || ''))
+        ) {
+          await this.ensureSupabaseBuckets(true);
+          uploadRes = await sb.storage.from(bucketName).upload(rawPath, buf, {
+            contentType: resolvedMime,
+            upsert: true,
+          });
+        }
+        if (uploadRes.error) {
+          throw new Error(
+            `Failed to upload image to Supabase Storage (${bucketName}): ${uploadRes.error.message}`
+          );
+        }
+        if (!isPrivate) {
+          const pub = sb.storage.from(bucketName).getPublicUrl(rawPath);
+          if (!pub?.data?.publicUrl) {
+            throw new Error(`Uploaded image to ${bucketName} but could not resolve public URL.`);
           }
+          resolvedUrl = pub.data.publicUrl;
+          uploadedToCloud = true;
+        } else {
+          // Store a stable internal admin proxy URL instead of a 24-hour expiring signed URL
+          resolvedUrl = `/api/cms/media/${assetId}/file`;
+          uploadedToCloud = true;
         }
       }
 
-      // Persist uploaded image as a static file under /uploads/ when cloud storage is offline
-      // so 50-200+ gallery photos stay lightweight URLs instead of bloating cms-store.json.
+      if (!uploadedToCloud && IS_SERVERLESS_RUNTIME) {
+        throw new Error(
+          'Supabase Storage must be configured (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY) to upload images on serverless deployments.'
+        );
+      }
+
+      // Persist uploaded image as a static file under /uploads/ when running on local dev server without Supabase
       if (!uploadedToCloud && !IS_SERVERLESS_RUNTIME) {
-        try {
-          if (!fs.existsSync(UPLOADS_DIR)) {
-            fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-          }
-          const extMap: Record<string, string> = {
-            'image/jpeg': '.jpg',
-            'image/jpg': '.jpg',
-            'image/png': '.png',
-            'image/webp': '.webp',
-            'image/avif': '.avif',
-            'image/gif': '.gif',
-            'image/svg+xml': '.svg',
-            'image/x-icon': '.ico',
-            'image/vnd.microsoft.icon': '.ico',
-          };
-          const ext = extMap[resolvedMime] || parsedPath.ext || '.jpg';
-          const localFileName = `${parsedPath.name.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'photo'}-${uniqueSuffix}${ext}`;
-          fs.writeFileSync(path.join(UPLOADS_DIR, localFileName), buf);
-          resolvedUrl = `/uploads/${localFileName}`;
-        } catch {
-          // Keep data URL fallback if disk write is unavailable
+        if (!fs.existsSync(UPLOADS_DIR)) {
+          fs.mkdirSync(UPLOADS_DIR, { recursive: true });
         }
+        const extMap: Record<string, string> = {
+          'image/jpeg': '.jpg',
+          'image/jpg': '.jpg',
+          'image/png': '.png',
+          'image/webp': '.webp',
+          'image/avif': '.avif',
+          'image/gif': '.gif',
+          'image/svg+xml': '.svg',
+          'image/x-icon': '.ico',
+          'image/vnd.microsoft.icon': '.ico',
+        };
+        const ext = extMap[resolvedMime] || parsedPath.ext || '.jpg';
+        const localFileName = `${parsedPath.name.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40) || 'photo'}-${uniqueSuffix}${ext}`;
+        fs.writeFileSync(path.join(UPLOADS_DIR, localFileName), buf);
+        resolvedUrl = `/uploads/${localFileName}`;
       }
     } else {
       if (asset.mime_type && !ALLOWED_IMAGE_MIMES.has(asset.mime_type.toLowerCase())) {
@@ -2124,7 +2591,7 @@ export class CMSDataService {
     }
 
     const newAsset: MediaAsset = {
-      id: asset.id || `asset-${uniqueSuffix}`,
+      id: assetId,
       storage_path: `${bucketName}/${rawPath}`,
       url: resolvedUrl,
       alt_text: asset.alt_text || 'Midecoys Studio Photography',
@@ -2142,20 +2609,22 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('media_assets').upsert({
-          id: newAsset.id,
-          storage_path: newAsset.storage_path,
-          url: newAsset.url,
-          alt_text: newAsset.alt_text,
-          width: newAsset.width,
-          height: newAsset.height,
-          file_size_bytes: newAsset.file_size_bytes,
-          mime_type: newAsset.mime_type,
-          tags: newAsset.tags,
-          folder: newAsset.folder,
-          is_private: newAsset.is_private,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('media_assets').upsert({
+            id: toStableUuid('media_assets', newAsset.id),
+            storage_path: newAsset.storage_path,
+            url: newAsset.url,
+            alt_text: newAsset.alt_text,
+            width: newAsset.width,
+            height: newAsset.height,
+            file_size_bytes: newAsset.file_size_bytes,
+            mime_type: newAsset.mime_type,
+            tags: newAsset.tags,
+            folder: newAsset.folder,
+            is_private: newAsset.is_private,
+          }),
+        'media_assets'
       );
     }
 
@@ -2184,20 +2653,22 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('media_assets').upsert({
-          id: updated.id,
-          storage_path: updated.storage_path,
-          url: updated.url,
-          alt_text: updated.alt_text,
-          width: updated.width,
-          height: updated.height,
-          file_size_bytes: updated.file_size_bytes,
-          mime_type: updated.mime_type,
-          tags: updated.tags,
-          folder: updated.folder,
-          is_private: updated.is_private,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('media_assets').upsert({
+            id: toStableUuid('media_assets', updated.id),
+            storage_path: updated.storage_path,
+            url: updated.url,
+            alt_text: updated.alt_text,
+            width: updated.width,
+            height: updated.height,
+            file_size_bytes: updated.file_size_bytes,
+            mime_type: updated.mime_type,
+            tags: updated.tags,
+            folder: updated.folder,
+            is_private: updated.is_private,
+          }),
+        'media_assets'
       );
     }
 
@@ -2219,30 +2690,41 @@ export class CMSDataService {
     if (!existing) return false;
     this.state.mediaAssets = this.state.mediaAssets.filter((m) => m.id !== id);
 
-    // 1. Delete backing object from Supabase Storage + media_assets table if configured
+    // Preserve the backing storage file if any active portfolio project, category, service, testimonial, or site setting still references this URL.
+    const refCheck = this.isMediaUrlReferenced(existing.url);
+
+    // 1. Delete backing object from Supabase Storage (if unreferenced) + media_assets table if configured
     if (this.isDefaultStore) {
       const sb = getSupabaseAdmin();
       if (sb) {
-        const { publicBucket, privateBucket } = getSupabaseDiagnostics();
-        const storagePath = (existing.storage_path || '').trim();
-        let targetBucket = existing.is_private ? privateBucket : publicBucket;
-        let objectPath = storagePath;
-        if (storagePath.startsWith(`${publicBucket}/`)) {
-          targetBucket = publicBucket;
-          objectPath = storagePath.slice(publicBucket.length + 1);
-        } else if (storagePath.startsWith(`${privateBucket}/`)) {
-          targetBucket = privateBucket;
-          objectPath = storagePath.slice(privateBucket.length + 1);
+        if (!refCheck.referenced) {
+          const { publicBucket, privateBucket } = getSupabaseDiagnostics();
+          const storagePath = (existing.storage_path || '').trim();
+          let targetBucket = existing.is_private ? privateBucket : publicBucket;
+          let objectPath = storagePath;
+          if (storagePath.startsWith(`${publicBucket}/`)) {
+            targetBucket = publicBucket;
+            objectPath = storagePath.slice(publicBucket.length + 1);
+          } else if (storagePath.startsWith(`${privateBucket}/`)) {
+            targetBucket = privateBucket;
+            objectPath = storagePath.slice(privateBucket.length + 1);
+          }
+          if (objectPath && !objectPath.startsWith('http')) {
+            this.mirrorToSupabase(
+              () => sb.storage.from(targetBucket).remove([objectPath]),
+              `storage:${targetBucket}`
+            );
+          }
         }
-        if (objectPath && !objectPath.startsWith('http')) {
-          this.mirrorToSupabase(() => sb.storage.from(targetBucket).remove([objectPath]));
-        }
-        this.mirrorToSupabase(() => sb.from('media_assets').delete().eq('id', id));
+        this.mirrorToSupabase(
+          () => sb.from('media_assets').delete().eq('id', toStableUuid('media_assets', id)),
+          'media_assets'
+        );
       }
     }
 
-    // 2. Delete local static upload file cleanly with strict directory confinement
-    if (existing.url && existing.url.startsWith('/uploads/')) {
+    // 2. Delete local static upload file cleanly with strict directory confinement (only if unreferenced)
+    if (!refCheck.referenced && existing.url && existing.url.startsWith('/uploads/')) {
       try {
         const relName = existing.url.slice('/uploads/'.length);
         const uploadsRoot = path.resolve(UPLOADS_DIR);
@@ -2261,10 +2743,47 @@ export class CMSDataService {
       tableName: 'media_assets',
       recordId: id,
       snapshot: existing,
-      summary: `Media deleted: ${existing.storage_path}`,
+      summary: refCheck.referenced
+        ? `Media library entry removed (file retained because referenced in ${refCheck.locations[0]}): ${existing.storage_path}`
+        : `Media deleted: ${existing.storage_path}`,
     });
     await this.flushCloudPersistence();
     return true;
+  }
+
+  public async resolvePrivateMediaAsset(
+    id: string
+  ): Promise<{ redirectUrl?: string; localFilePath?: string } | null> {
+    const asset = this.state.mediaAssets.find((m) => m.id === id);
+    if (!asset) return null;
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { publicBucket, privateBucket } = getSupabaseDiagnostics();
+      const bucket = asset.is_private ? privateBucket : publicBucket;
+      const objectPath = asset.storage_path.startsWith(`${bucket}/`)
+        ? asset.storage_path.slice(bucket.length + 1)
+        : asset.storage_path;
+      const { data, error } = await sb.storage.from(bucket).createSignedUrl(objectPath, 300);
+      if (!error && data?.signedUrl) {
+        return { redirectUrl: data.signedUrl };
+      }
+    }
+
+    if (asset.url.startsWith('/uploads/')) {
+      const relName = asset.url.slice('/uploads/'.length);
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const targetFile = path.resolve(uploadsRoot, relName);
+      if (targetFile.startsWith(uploadsRoot + path.sep) && fs.existsSync(targetFile)) {
+        return { localFilePath: targetFile };
+      }
+    }
+
+    if (asset.url.startsWith('http://') || asset.url.startsWith('https://')) {
+      return { redirectUrl: asset.url };
+    }
+
+    return null;
   }
 
   public async generateSignedAssetUrl(
@@ -2603,23 +3122,25 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('email_subscribers').upsert({
-          id: subscriber.id,
-          full_name: subscriber.full_name,
-          email: subscriber.email,
-          phone: subscriber.phone,
-          photography_interest: subscriber.photography_interest,
-          package_interest: subscriber.package_interest,
-          preferred_session_date: subscriber.preferred_session_date,
-          consent_granted: subscriber.consent_granted,
-          consent_timestamp: subscriber.consent_timestamp,
-          consent_notice_version: subscriber.consent_notice_version,
-          unsubscribed: subscriber.unsubscribed,
-          source: subscriber.source,
-          welcome_email_status: subscriber.welcome_email_status,
-          welcome_email_sent_at: subscriber.welcome_email_sent_at,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('email_subscribers').upsert({
+            id: toStableUuid('email_subscribers', subscriber.id),
+            full_name: subscriber.full_name,
+            email: subscriber.email,
+            phone: subscriber.phone,
+            photography_interest: subscriber.photography_interest,
+            package_interest: subscriber.package_interest,
+            preferred_session_date: subscriber.preferred_session_date,
+            consent_granted: subscriber.consent_granted,
+            consent_timestamp: subscriber.consent_timestamp,
+            consent_notice_version: subscriber.consent_notice_version,
+            unsubscribed: subscriber.unsubscribed,
+            source: subscriber.source,
+            welcome_email_status: subscriber.welcome_email_status,
+            welcome_email_sent_at: subscriber.welcome_email_sent_at,
+          }),
+        'email_subscribers'
       );
     }
 
@@ -2733,6 +3254,7 @@ export class CMSDataService {
     sub.unsubscribed_at = new Date().toISOString();
     sub.updated_at = sub.unsubscribed_at;
     this.saveToDisk();
+    await this.flushCloudPersistence();
     return true;
   }
 
@@ -3137,7 +3659,7 @@ export class CMSDataService {
       const updated = await this.sendOwnerChatReply(
         String(payload.conversationId),
         String(payload.text),
-        'whatsapp-webhook@daviarraes.com.br',
+        'whatsapp-webhook@midecoys.studio',
         true
       );
       return { handled: Boolean(updated), conversationId: updated?.id };
@@ -3164,7 +3686,7 @@ export class CMSDataService {
         await this.sendOwnerChatReply(
           targetConv.id,
           cleanReply.trim(),
-          'whatsapp-webhook@daviarraes.com.br',
+          'whatsapp-webhook@midecoys.studio',
           true
         );
         return { handled: true, conversationId: targetConv.id };
@@ -3220,9 +3742,12 @@ export class CMSDataService {
       id: input.id || `cat-${cleanSlug}-${Date.now().toString().slice(-4)}`,
       name: cleanName,
       slug: cleanSlug,
+      description: (input.description || '').trim(),
+      cover_image: (input.cover_image || '').trim(),
       sort_order: input.sort_order ?? this.state.categories.length + 1,
       visibility: input.visibility ?? true,
       created_at: now,
+      updated_at: now,
     };
 
     this.state.categories.push(created);
@@ -3230,15 +3755,20 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('portfolio_categories').upsert({
-          id: created.id,
-          name: created.name,
-          slug: created.slug,
-          sort_order: created.sort_order,
-          visibility: created.visibility,
-          created_at: created.created_at,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('portfolio_categories').upsert({
+            id: toStableUuid('portfolio_categories', created.id),
+            name: created.name,
+            slug: created.slug,
+            description: created.description || '',
+            cover_image: created.cover_image || '',
+            sort_order: created.sort_order,
+            visibility: created.visibility,
+            created_at: created.created_at,
+            updated_at: created.updated_at,
+          }),
+        'portfolio_categories'
       );
     }
 
@@ -3297,46 +3827,88 @@ export class CMSDataService {
       throw new Error(`Another category with slug "${nextSlug}" already exists.`);
     }
 
+    const nowIso = new Date().toISOString();
     const updated: PortfolioCategoryRecord = {
       ...existing,
       ...patch,
       name: nextName,
       slug: nextSlug,
+      description:
+        patch.description !== undefined ? patch.description.trim() : existing.description || '',
+      cover_image:
+        patch.cover_image !== undefined ? patch.cover_image.trim() : existing.cover_image || '',
+      updated_at: nowIso,
     };
 
     this.state.categories[idx] = updated;
     this.state.categories.sort((a, b) => a.sort_order - b.sort_order);
 
     // If category was renamed, automatically update BOTH projects and pricing packages assigned to the old category name
+    const renamedProjects: PortfolioItem[] = [];
+    const renamedPackages: PackageItem[] = [];
     if (existing.name !== nextName) {
       const oldLower = existing.name.trim().toLowerCase();
-      const nowIso = new Date().toISOString();
       this.state.portfolio.forEach((proj) => {
         if (proj.category.trim().toLowerCase() === oldLower || proj.category_id === id) {
           proj.category = nextName;
           proj.category_id = id;
           proj.updated_at = nowIso;
+          renamedProjects.push(proj);
         }
       });
       this.state.packages.forEach((pkg) => {
         if ((pkg.category || 'Commercial').trim().toLowerCase() === oldLower) {
           pkg.category = nextName;
+          renamedPackages.push(pkg);
         }
       });
     }
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        sb.from('portfolio_categories').upsert({
-          id: updated.id,
-          name: updated.name,
-          slug: updated.slug,
-          sort_order: updated.sort_order,
-          visibility: updated.visibility,
-          created_at: updated.created_at,
-        })
+      this.mirrorToSupabase(
+        () =>
+          sb.from('portfolio_categories').upsert({
+            id: toStableUuid('portfolio_categories', updated.id),
+            name: updated.name,
+            slug: updated.slug,
+            description: updated.description || '',
+            cover_image: updated.cover_image || '',
+            sort_order: updated.sort_order,
+            visibility: updated.visibility,
+            created_at: updated.created_at,
+            updated_at: updated.updated_at,
+          }),
+        'portfolio_categories'
       );
+      if (renamedProjects.length > 0) {
+        this.mirrorToSupabase(
+          () =>
+            Promise.all(
+              renamedProjects.map((proj) =>
+                sb
+                  .from('portfolio_projects')
+                  .update({ category: proj.category, updated_at: proj.updated_at })
+                  .eq('id', toStableUuid('portfolio_projects', proj.id))
+              )
+            ),
+          'portfolio_projects'
+        );
+      }
+      if (renamedPackages.length > 0) {
+        this.mirrorToSupabase(
+          () =>
+            Promise.all(
+              renamedPackages.map((pkg) =>
+                sb
+                  .from('packages')
+                  .update({ category: pkg.category, updated_at: nowIso })
+                  .eq('id', toStableUuid('packages', pkg.id))
+              )
+            ),
+          'packages'
+        );
+      }
     }
 
     this.recordAuditAndRevision({
@@ -3356,10 +3928,12 @@ export class CMSDataService {
     orderedIds: string[],
     actor: string
   ): Promise<PortfolioCategoryRecord[]> {
+    const nowIso = new Date().toISOString();
     orderedIds.forEach((id, idx) => {
       const cat = this.state.categories.find((c) => c.id === id);
       if (cat) {
         cat.sort_order = idx + 1;
+        cat.updated_at = nowIso;
       }
     });
 
@@ -3367,15 +3941,17 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() =>
-        Promise.all(
-          this.state.categories.map((cat) =>
-            sb
-              .from('portfolio_categories')
-              .update({ sort_order: cat.sort_order })
-              .eq('id', cat.id)
-          )
-        )
+      this.mirrorToSupabase(
+        () =>
+          Promise.all(
+            this.state.categories.map((cat) =>
+              sb
+                .from('portfolio_categories')
+                .update({ sort_order: cat.sort_order, updated_at: nowIso })
+                .eq('id', toStableUuid('portfolio_categories', cat.id))
+            )
+          ),
+        'portfolio_categories'
       );
     }
 
@@ -3410,6 +3986,7 @@ export class CMSDataService {
       (pkg) => (pkg.category || 'Commercial').trim().toLowerCase() === oldLower
     );
     const totalAssigned = assignedProjects.length + assignedPackages.length;
+    const nowIso = new Date().toISOString();
 
     if (totalAssigned > 0) {
       const targetName = (reassignToCategoryName || '').trim();
@@ -3426,7 +4003,6 @@ export class CMSDataService {
         throw new Error(`Replacement category "${targetName}" does not exist.`);
       }
 
-      const nowIso = new Date().toISOString();
       assignedProjects.forEach((proj) => {
         proj.category = targetCat.name;
         proj.category_id = targetCat.id;
@@ -3441,7 +4017,38 @@ export class CMSDataService {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      this.mirrorToSupabase(() => sb.from('portfolio_categories').delete().eq('id', id));
+      this.mirrorToSupabase(
+        () => sb.from('portfolio_categories').delete().eq('id', toStableUuid('portfolio_categories', id)),
+        'portfolio_categories'
+      );
+      if (assignedProjects.length > 0) {
+        this.mirrorToSupabase(
+          () =>
+            Promise.all(
+              assignedProjects.map((proj) =>
+                sb
+                  .from('portfolio_projects')
+                  .update({ category: proj.category, updated_at: proj.updated_at })
+                  .eq('id', toStableUuid('portfolio_projects', proj.id))
+              )
+            ),
+          'portfolio_projects'
+        );
+      }
+      if (assignedPackages.length > 0) {
+        this.mirrorToSupabase(
+          () =>
+            Promise.all(
+              assignedPackages.map((pkg) =>
+                sb
+                  .from('packages')
+                  .update({ category: pkg.category, updated_at: nowIso })
+                  .eq('id', toStableUuid('packages', pkg.id))
+              )
+            ),
+          'packages'
+        );
+      }
     }
 
     this.recordAuditAndRevision({

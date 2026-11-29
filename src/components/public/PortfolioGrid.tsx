@@ -6,6 +6,7 @@ import { EmptyState } from '../ui/EmptyState';
 import { PortfolioItem, ProjectCategory, PortfolioCategoryRecord } from '../../types/database';
 import { RevealText } from '../motion/RevealText';
 import { StudioCategoryNav, StudioCategoryNavItem } from './StudioCategoryNav';
+import { SectionCharacterHost } from '../motion/PeekCharacter';
 
 export interface PortfolioGridProps {
   portfolio: PortfolioItem[];
@@ -35,10 +36,9 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
         .map((c) => c.name.trim().toLowerCase())
     );
 
-    const base: ProjectCategory[] =
-      visibleCms.length > 0
-        ? ['All', ...visibleCms]
-        : ['All', 'Commercial', 'Products', 'Fashion', 'Portraits', 'Weddings'];
+    const base: ProjectCategory[] = Array.isArray(cmsCategories)
+      ? ['All', ...visibleCms]
+      : ['All', 'Commercial', 'Products', 'Fashion', 'Portraits', 'Weddings'];
 
     const dynamicSet = new Set<ProjectCategory>(base);
     portfolio.forEach((p) => {
@@ -76,7 +76,7 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
   }, [portfolio, selectedCategory]);
 
   return (
-    <section id="portfolio" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5">
+    <section id="portfolio" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5 overflow-x-clip">
       <div className="studio-container space-y-6 sm:space-y-10">
         {/* Section Header */}
         <div className="space-y-2.5 sm:space-y-3 max-w-2xl">
@@ -91,13 +91,15 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
         </div>
 
         {/* Unified Editorial Category Navigation Rail */}
-        <StudioCategoryNav
-          items={navItems}
-          activeId={selectedCategory}
-          onSelect={(id) => setSelectedCategory(id as ProjectCategory)}
-          ariaLabel="Selected photography work categories"
-          layoutIdPrefix="portfolio-category"
-        />
+        <div className="relative z-20">
+          <StudioCategoryNav
+            items={navItems}
+            activeId={selectedCategory}
+            onSelect={(id) => setSelectedCategory(id as ProjectCategory)}
+            ariaLabel="Selected photography work categories"
+            layoutIdPrefix="portfolio-category"
+          />
+        </div>
 
         {/* Proportional Gallery Container — clean crossfade on category switch with zero frame dislodgement */}
         <motion.div
@@ -105,6 +107,7 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+          className="pt-8 sm:pt-12"
         >
           {filteredProjects.length === 0 ? (
             <EmptyState
@@ -119,19 +122,21 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
             (() => {
               const project = filteredProjects[0];
               return (
-                <article
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onSelectProject(project)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectProject(project);
-                    }
-                  }}
-                  aria-label={`View case study: ${project.title}`}
-                  className="group rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 lg:p-5 bg-[#151813] border border-white/8 hover:border-[#C5FF3D]/35 hover:bg-[#191D17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5FF3D] transition-colors duration-200 cursor-pointer grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-8 items-center"
-                >
+                <div className="relative isolate">
+                  <SectionCharacterHost section="portfolio_featured" />
+                  <article
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onSelectProject(project)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectProject(project);
+                      }
+                    }}
+                    aria-label={`View case study: ${project.title}`}
+                    className="relative z-10 group rounded-2xl sm:rounded-3xl p-2.5 sm:p-4 lg:p-5 bg-[#151813] border border-white/8 hover:border-[#C5FF3D]/35 hover:bg-[#191D17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5FF3D] transition-colors duration-200 cursor-pointer grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-8 items-center"
+                  >
                   {/* Full Proportional 4:3 Image Frame */}
                   <div className="lg:col-span-7 relative w-full aspect-[4/3] overflow-hidden rounded-xl sm:rounded-2xl bg-[#0D100C]">
                     <img
@@ -180,7 +185,8 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
                       </span>
                     </div>
                   </div>
-                </article>
+                  </article>
+                </div>
               );
             })()
           ) : (
@@ -191,21 +197,25 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
                   : 'md:grid-cols-2 lg:grid-cols-3'
               }`}
             >
-              {filteredProjects.map((project, idx) => (
-                <article
-                  key={project.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onSelectProject(project)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectProject(project);
-                    }
-                  }}
-                  aria-label={`View case study: ${project.title}`}
-                  className="group rounded-2xl sm:rounded-3xl p-2 sm:p-3 transition-all duration-200 flex flex-col cursor-pointer bg-[#151813] border border-white/8 hover:border-[#C5FF3D]/35 hover:bg-[#1A1E18] hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5FF3D]"
-                >
+              {filteredProjects.map((project, idx) => {
+                const edgeIdx = filteredProjects.length >= 3 ? 2 : 1;
+                return (
+                  <div key={project.id} className="relative isolate h-full">
+                    {idx === 0 && <SectionCharacterHost section="portfolio_featured" />}
+                    {idx === edgeIdx && <SectionCharacterHost section="portfolio_edge" />}
+                    <article
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onSelectProject(project)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectProject(project);
+                        }
+                      }}
+                      aria-label={`View case study: ${project.title}`}
+                      className="relative z-10 h-full group rounded-2xl sm:rounded-3xl p-2 sm:p-3 transition-all duration-200 flex flex-col cursor-pointer bg-[#151813] border border-white/8 hover:border-[#C5FF3D]/35 hover:bg-[#1A1E18] hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5FF3D]"
+                    >
                   {/* Uniform Proportional 4:3 Image Frame — shows artwork cleanly without slicing */}
                   <div className="relative w-full aspect-[4/3] overflow-hidden rounded-xl sm:rounded-2xl bg-[#0D100C]">
                     <img
@@ -247,8 +257,10 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
                       <span>{project.year}</span>
                     </div>
                   </div>
-                </article>
-              ))}
+                    </article>
+                  </div>
+                );
+              })}
             </div>
           )}
         </motion.div>

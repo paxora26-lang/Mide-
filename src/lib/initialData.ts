@@ -1,4 +1,5 @@
 import { CMSContentState } from '../types/database';
+import { DEFAULT_CHARACTER_ANIMATIONS } from './characters/config';
 
 export const INITIAL_CONTENT: CMSContentState = {
   settings: {
@@ -108,6 +109,7 @@ export const INITIAL_CONTENT: CMSContentState = {
       'cta_banner',
       'contact',
     ],
+    character_animations: DEFAULT_CHARACTER_ANIMATIONS,
     updated_at: new Date().toISOString(),
   },
 

@@ -54,13 +54,29 @@ export interface PlatformMetrics {
   };
 }
 
+export interface PersistenceStatus {
+  configured: boolean;
+  mode: 'supabase-live' | 'server-persistent-store';
+  isServerless: boolean;
+  hydratedFromCloud: boolean;
+  engine: 'dual' | 'cms_app_state' | 'storage-snapshot' | 'local-disk';
+  version: number;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  inFlight: boolean;
+  pendingCloudUpload: boolean;
+  missingVariables: string[];
+}
+
 interface CMSContextType {
   content: CMSContentState;
   diagnostics: SupabaseDiagnostics | null;
+  persistence: PersistenceStatus | null;
   metrics: PlatformMetrics | null;
   loading: boolean;
   error: string | null;
   getLastError: () => string | null;
+  checkSupabaseHealth: () => Promise<any>;
   isAuthenticated: boolean;
   adminUser: { email: string; role: string } | null;
   // Auth operations
@@ -146,6 +162,7 @@ const CMSContext = createContext<CMSContextType | undefined>(undefined);
 export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [content, setContent] = useState<CMSContentState>(INITIAL_CONTENT);
   const [diagnostics, setDiagnostics] = useState<SupabaseDiagnostics | null>(null);
+  const [persistence, setPersistence] = useState<PersistenceStatus | null>(null);
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -268,22 +285,37 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (data.diagnostics) {
             setDiagnostics(data.diagnostics);
           }
+          if (data.persistence) {
+            setPersistence(data.persistence);
+          }
           if (data.metrics) {
             setMetrics(data.metrics);
           }
           setContent((prev) => ({
             ...prev,
             ...data,
-            categories: data.categories || prev.categories || INITIAL_CONTENT.categories,
-            processSteps: data.processSteps || prev.processSteps || INITIAL_CONTENT.processSteps,
-            enquiries: data.enquiries || prev.enquiries || [],
-            bookings: data.bookings || prev.bookings || [],
-            subscribers: data.subscribers || prev.subscribers || [],
-            emailLogs: data.emailLogs || prev.emailLogs || [],
-            crmLeads: data.crmLeads || prev.crmLeads || [],
-            chatConversations: data.chatConversations || prev.chatConversations || [],
-            auditLogs: data.auditLogs || prev.auditLogs || [],
-            revisions: data.revisions || prev.revisions || [],
+            categories: Array.isArray(data.categories) ? data.categories : prev.categories,
+            portfolio: Array.isArray(data.portfolio) ? data.portfolio : prev.portfolio,
+            services: Array.isArray(data.services) ? data.services : prev.services,
+            packages: Array.isArray(data.packages) ? data.packages : prev.packages,
+            faqs: Array.isArray(data.faqs) ? data.faqs : prev.faqs,
+            testimonials: Array.isArray(data.testimonials) ? data.testimonials : prev.testimonials,
+            navigation: Array.isArray(data.navigation) ? data.navigation : prev.navigation,
+            processSteps: Array.isArray(data.processSteps) ? data.processSteps : prev.processSteps,
+            statistics: Array.isArray(data.statistics) ? data.statistics : prev.statistics,
+            mediaAssets: Array.isArray(data.mediaAssets) ? data.mediaAssets : prev.mediaAssets,
+            pages: Array.isArray(data.pages) ? data.pages : prev.pages,
+            pageSections: Array.isArray(data.pageSections) ? data.pageSections : prev.pageSections,
+            enquiries: Array.isArray(data.enquiries) ? data.enquiries : prev.enquiries,
+            bookings: Array.isArray(data.bookings) ? data.bookings : prev.bookings,
+            subscribers: Array.isArray(data.subscribers) ? data.subscribers : prev.subscribers,
+            emailLogs: Array.isArray(data.emailLogs) ? data.emailLogs : prev.emailLogs,
+            crmLeads: Array.isArray(data.crmLeads) ? data.crmLeads : prev.crmLeads,
+            chatConversations: Array.isArray(data.chatConversations)
+              ? data.chatConversations
+              : prev.chatConversations,
+            auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : prev.auditLogs,
+            revisions: Array.isArray(data.revisions) ? data.revisions : prev.revisions,
           }));
           setError(null);
           hasLoadedRef.current = true;
@@ -1442,15 +1474,30 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return false;
   };
 
+  const checkSupabaseHealth = useCallback(async () => {
+    try {
+      const res = await authedFetch(`/api/cms/supabase-health?_ts=${Date.now()}`);
+      const data = await res.json().catch(() => null);
+      if (data?.persistence) {
+        setPersistence(data.persistence);
+      }
+      return data || { ok: false, error: `HTTP ${res.status}` };
+    } catch {
+      return { ok: false, error: 'Network error while testing Supabase connection.' };
+    }
+  }, [authedFetch]);
+
   return (
     <CMSContext.Provider
       value={{
         content,
         diagnostics,
+        persistence,
         metrics,
         loading,
         error,
         getLastError,
+        checkSupabaseHealth,
         isAuthenticated,
         adminUser,
         checkAuth,

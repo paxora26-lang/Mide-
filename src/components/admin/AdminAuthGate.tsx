@@ -42,7 +42,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   const handleIssueOwnerLink = async () => {
     setGeneratingLink(true);
     setErrorMsg(null);
-    const res = await onRequestLink('oi@daviarraes.com.br');
+    const res = await onRequestLink('admin@midecoys.studio');
     setGeneratingLink(false);
     if (res.ok && res.accessLink) {
       setOneTimeLink(res.accessLink);

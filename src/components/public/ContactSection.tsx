@@ -2,6 +2,7 @@ import React from 'react';
 import { Mail, MessageSquare, Instagram, MapPin, ArrowUpRight } from 'lucide-react';
 import { SiteSettings, ProjectEnquiry } from '../../types/database';
 import { RevealText } from '../motion/RevealText';
+import { SectionCharacterHost } from '../motion/PeekCharacter';
 import {
   resolveStudioWhatsAppDisplay,
   resolveStudioWhatsAppNumber,
@@ -17,7 +18,7 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ settings }) => {
   const cleanWhatsappDigits = resolveStudioWhatsAppNumber(settings);
   const cleanInstagramHandle = (settings.contact_instagram || '').replace(/^@+/, '');
   return (
-    <section id="contact" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5">
+    <section id="contact" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5 overflow-x-clip">
       <div className="studio-container">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-10 lg:gap-16 items-start">
           {/* Headline & Intro */}
@@ -35,7 +36,9 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ settings }) => {
           </div>
 
           {/* Architectural Hairline Contact Channels List */}
-          <div className="lg:col-span-7 rounded-2xl sm:rounded-3xl bg-[#151813] border border-white/10 divide-y divide-white/8 overflow-hidden">
+          <div className="lg:col-span-7 relative isolate">
+            <SectionCharacterHost section="contact" />
+            <div className="relative z-10 rounded-2xl sm:rounded-3xl bg-[#151813] border border-white/10 divide-y divide-white/8 overflow-hidden">
             <a
               href={`mailto:${settings.contact_email}`}
               className="p-3.5 sm:p-5 min-h-[56px] flex items-center justify-between gap-3.5 hover:bg-white/[0.025] transition-colors group"
@@ -103,6 +106,7 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ settings }) => {
                 <span className="text-sm font-semibold text-[#F6F7F3] leading-snug break-words block">
                   {settings.contact_location_text || settings.location}
                 </span>
+              </div>
               </div>
             </div>
           </div>

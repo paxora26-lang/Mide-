@@ -155,7 +155,76 @@ export interface SiteSettings {
   chat_owner_name?: string;
   chat_business_hours?: string;
   chat_owner_whatsapp?: string;
+  // Interactive 3D Character Scroll Animations (CMS-managed & persisted in Supabase)
+  character_animations?: CharacterAnimationsSettings;
   updated_at: string;
+}
+
+export type CharacterPageId =
+  | 'all'
+  | 'home'
+  | 'about'
+  | 'portfolio'
+  | 'services'
+  | 'packages'
+  | 'contact';
+
+export type CharacterSectionId =
+  | 'hero'
+  | 'about'
+  | 'services'
+  | 'portfolio_featured'
+  | 'portfolio_edge'
+  | 'pricing'
+  | 'cta_banner'
+  | 'contact';
+
+export type CharacterHidingPosition =
+  | 'top'
+  | 'top-left'
+  | 'top-right'
+  | 'left'
+  | 'right'
+  | 'bottom-right';
+
+export type CharacterRevealDirection = 'up' | 'down' | 'left' | 'right';
+
+export type CharacterAnimationType =
+  | 'peek-top'
+  | 'slide-side'
+  | 'tilt-observe'
+  | 'gentle-bounce'
+  | 'upper-reveal'
+  | 'hover-glide';
+
+export type CharacterAnimationSpeed = 'slow' | 'normal' | 'snappy';
+
+export interface CharacterMascotConfig {
+  id: string;
+  name: string;
+  image_url: string;
+  fallback_image_url?: string;
+  page: CharacterPageId;
+  section: CharacterSectionId;
+  hiding_position: CharacterHidingPosition;
+  reveal_direction: CharacterRevealDirection;
+  animation_type: CharacterAnimationType;
+  size: number;
+  mobile_size?: number;
+  speed: CharacterAnimationSpeed;
+  duration: number;
+  delay: number;
+  reveal_distance: number;
+  rotation: number;
+  viewport_threshold: number;
+  enabled: boolean;
+  desktop_visible: boolean;
+  mobile_visible: boolean;
+}
+
+export interface CharacterAnimationsSettings {
+  global_enabled: boolean;
+  characters: CharacterMascotConfig[];
 }
 
 // 2. theme_settings (includes CMS Motion Settings)
@@ -250,9 +319,12 @@ export interface PortfolioCategoryRecord {
   id: string;
   name: string;
   slug: string;
+  description?: string;
+  cover_image?: string;
   sort_order: number;
   visibility: boolean;
   created_at: string;
+  updated_at?: string;
 }
 
 // 8. portfolio_projects
