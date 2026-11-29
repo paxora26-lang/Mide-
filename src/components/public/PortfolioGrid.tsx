@@ -200,9 +200,13 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
               {filteredProjects.map((project, idx) => {
                 const edgeIdx = filteredProjects.length >= 3 ? 2 : 1;
                 return (
-                  <div key={project.id} className="relative isolate h-full">
-                    {idx === 0 && <SectionCharacterHost section="portfolio_featured" />}
-                    {idx === edgeIdx && <SectionCharacterHost section="portfolio_edge" />}
+                  <div
+                    key={project.id}
+                    className={`h-full ${idx === edgeIdx ? 'pt-12 md:pt-0' : ''}`}
+                  >
+                    <div className="relative isolate h-full">
+                      {idx === 0 && <SectionCharacterHost section="portfolio_featured" />}
+                      {idx === edgeIdx && <SectionCharacterHost section="portfolio_edge" />}
                     <article
                       role="button"
                       tabIndex={0}
@@ -258,6 +262,7 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
                     </div>
                   </div>
                     </article>
+                    </div>
                   </div>
                 );
               })}

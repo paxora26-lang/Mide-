@@ -120,14 +120,16 @@ export const PeekCharacter: React.FC<PeekCharacterProps> = ({
         setInView(entry.isIntersecting);
       },
       {
-        threshold: [0, spec.threshold, 0.5],
-        rootMargin: '-4% 0px -6% 0px',
+        threshold: effectiveMobile
+          ? [0, Math.min(spec.threshold, 0.12), 0.35]
+          : [0, spec.threshold, 0.5],
+        rootMargin: effectiveMobile ? '0px 0px -2% 0px' : '-4% 0px -6% 0px',
       }
     );
 
     observer.observe(targetEl);
     return () => observer.disconnect();
-  }, [forceState, triggerRef, spec.threshold]);
+  }, [forceState, triggerRef, spec.threshold, effectiveMobile]);
 
   if (!spec.visible || imgFailed || !imgSrc) {
     return null;
@@ -234,7 +236,7 @@ export const PeekCharacter: React.FC<PeekCharacterProps> = ({
           aria-hidden="true"
           width={spec.sizePx}
           height={spec.sizePx}
-          loading="lazy"
+          loading="eager"
           decoding="async"
           draggable={false}
           referrerPolicy="no-referrer"

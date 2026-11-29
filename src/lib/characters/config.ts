@@ -21,7 +21,7 @@ export const DEFAULT_CHARACTER_ROSTER: CharacterMascotConfig[] = [
     reveal_direction: 'up',
     animation_type: 'peek-top',
     size: 112,
-    mobile_size: 66,
+    mobile_size: 86,
     speed: 'normal',
     duration: 0.78,
     delay: 0.42,
@@ -42,7 +42,7 @@ export const DEFAULT_CHARACTER_ROSTER: CharacterMascotConfig[] = [
     reveal_direction: 'up',
     animation_type: 'tilt-observe',
     size: 108,
-    mobile_size: 68,
+    mobile_size: 84,
     speed: 'normal',
     duration: 0.78,
     delay: 0.12,
@@ -64,7 +64,7 @@ export const DEFAULT_CHARACTER_ROSTER: CharacterMascotConfig[] = [
     reveal_direction: 'up',
     animation_type: 'hover-glide',
     size: 118,
-    mobile_size: 72,
+    mobile_size: 88,
     speed: 'normal',
     duration: 0.85,
     delay: 0.16,
@@ -73,7 +73,7 @@ export const DEFAULT_CHARACTER_ROSTER: CharacterMascotConfig[] = [
     viewport_threshold: 0.2,
     enabled: true,
     desktop_visible: true,
-    mobile_visible: false,
+    mobile_visible: true,
   },
   {
     id: 'camera-lens',
@@ -86,16 +86,16 @@ export const DEFAULT_CHARACTER_ROSTER: CharacterMascotConfig[] = [
     reveal_direction: 'right',
     animation_type: 'slide-side',
     size: 102,
-    mobile_size: 64,
+    mobile_size: 82,
     speed: 'normal',
     duration: 0.8,
     delay: 0.24,
-    reveal_distance: 54,
+    reveal_distance: 58,
     rotation: 12,
     viewport_threshold: 0.25,
     enabled: true,
     desktop_visible: true,
-    mobile_visible: false,
+    mobile_visible: true,
   },
   {
     id: 'speedlight',
@@ -107,11 +107,11 @@ export const DEFAULT_CHARACTER_ROSTER: CharacterMascotConfig[] = [
     reveal_direction: 'up',
     animation_type: 'gentle-bounce',
     size: 98,
-    mobile_size: 62,
+    mobile_size: 82,
     speed: 'snappy',
     duration: 0.68,
     delay: 0.14,
-    reveal_distance: 56,
+    reveal_distance: 60,
     rotation: 7,
     viewport_threshold: 0.22,
     enabled: true,
@@ -129,7 +129,7 @@ export const DEFAULT_CHARACTER_ROSTER: CharacterMascotConfig[] = [
     reveal_direction: 'up',
     animation_type: 'upper-reveal',
     size: 110,
-    mobile_size: 68,
+    mobile_size: 86,
     speed: 'normal',
     duration: 0.76,
     delay: 0.15,
@@ -348,10 +348,10 @@ export function computeCharacterMotionSpec(
   const visible =
     config.enabled && (isMobile ? config.mobile_visible : config.desktop_visible);
 
-  const rawSize = isMobile
-    ? config.mobile_size ?? Math.round(config.size * 0.64)
-    : config.size;
-  const sizePx = clampNumber(rawSize, isMobile ? 48 : 64, isMobile ? 92 : 185);
+  const desktopSizePx = clampNumber(config.size, 64, 185);
+  const rawMobileSize = config.mobile_size ?? Math.round(desktopSizePx * 0.76);
+  const boostedMobileSize = Math.min(Math.max(rawMobileSize, 78), Math.max(52, desktopSizePx - 8));
+  const sizePx = isMobile ? clampNumber(boostedMobileSize, 52, 108) : desktopSizePx;
 
   // On narrow mobile screens, convert side-peeking characters to clean top-right peeks
   // so they never trigger horizontal overflow or clip against the viewport edges.
@@ -360,7 +360,7 @@ export function computeCharacterMotionSpec(
       ? 'top-right'
       : config.hiding_position;
 
-  const distanceScale = isMobile ? 0.62 : 1;
+  const distanceScale = isMobile ? 0.88 : 1;
   const revealFraction = clampNumber(config.reveal_distance / 100, 0.35, 0.85);
   const peekPx = Math.round(sizePx * revealFraction * distanceScale);
   const tuckedPx = Math.round(sizePx * 0.24);

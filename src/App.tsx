@@ -489,9 +489,9 @@ function AppContent() {
           logoUrl={brandVisuals.footerLogoUrl}
           watermarkText={brandVisuals.footerWatermarkText}
           tagline={
-            content.settings.footer_tagline ||
-            content.settings.tagline ||
-            content.settings.hero_subtitle
+            content.settings.footer_tagline ??
+            content.settings.tagline ??
+            ''
           }
           contactEmail={content.settings.contact_email}
           contactWhatsapp={resolvedWhatsapp}

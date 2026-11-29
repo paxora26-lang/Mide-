@@ -592,4 +592,32 @@ describe('CMS Backend, Edge Cache, CRM, Email Automation & WhatsApp Chat Integra
       }
     }
   });
+
+  test('every edit, addition, and deletion strictly advances lastRevalidatedAt monotonically for anti-rollback safety', async () => {
+    const t0 = Date.parse(service.getAdminState().lastRevalidatedAt || '') || 0;
+
+    await service.updateSettings({ brand_name: 'Midecoys Studio' }, 'admin@test.com');
+    const t1 = Date.parse(service.getAdminState().lastRevalidatedAt || '') || 0;
+    assert.ok(t1 > t0, `Expected t1 (${t1}) > t0 (${t0})`);
+
+    const faq = await service.createFaq(
+      { question: 'Do edits stay saved?', answer: 'Yes, permanently.' },
+      'admin@test.com'
+    );
+    const t2 = Date.parse(service.getAdminState().lastRevalidatedAt || '') || 0;
+    assert.ok(t2 > t1, `Expected t2 (${t2}) > t1 (${t1})`);
+
+    await service.deleteFaq(faq.id, 'admin@test.com');
+    const t3 = Date.parse(service.getAdminState().lastRevalidatedAt || '') || 0;
+    assert.ok(t3 > t2, `Expected t3 (${t3}) > t2 (${t2})`);
+
+    const reloaded = new CMSDataService(tempFile);
+    assert.equal(reloaded.getAdminState().settings.brand_name, 'Midecoys Studio');
+    assert.equal(
+      reloaded.getAdminState().faqs.some((f) => f.id === faq.id),
+      false
+    );
+    assert.equal(Date.parse(reloaded.getAdminState().lastRevalidatedAt || ''), t3);
+  });
 });
+

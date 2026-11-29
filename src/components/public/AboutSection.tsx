@@ -18,7 +18,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
       <div className="studio-container space-y-10 sm:space-y-16 md:space-y-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-12 lg:gap-16 items-center">
           {/* Left: Studio Photograph with Integrated Editorial Caption & Experience Card */}
-          <div className="lg:col-span-5 relative isolate">
+          <div className="lg:col-span-5 relative isolate mt-10 sm:mt-0">
             <SectionCharacterHost section="about" />
             <div className="relative z-10 rounded-2xl sm:rounded-3xl overflow-hidden bg-[#151813] border border-white/10 aspect-[4/3.1] sm:aspect-[4/4.6] shadow-2xl">
               <ParallaxImage
@@ -50,10 +50,13 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
                       }
                     />
                   </p>
-                  <p className="text-[11px] sm:text-xs font-medium text-[#A9AEA4] leading-snug mt-1 sm:mt-1.5">
-                    {settings.about_card_subtitle ||
-                      'years crafting visual stories for brands and clients'}
-                  </p>
+                  {(settings.about_card_subtitle ??
+                    'years crafting visual stories for brands and clients') && (
+                    <p className="text-[11px] sm:text-xs font-medium text-[#A9AEA4] leading-snug mt-1 sm:mt-1.5">
+                      {settings.about_card_subtitle ??
+                        'years crafting visual stories for brands and clients'}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -63,18 +66,23 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
           <div className="lg:col-span-7 space-y-4 sm:space-y-6 w-full lg:justify-self-end">
             <p className="studio-eyebrow">01 / About</p>
 
-            <RevealText
-              as="h2"
-              text={
-                settings.about_headline ||
-                'Photography driven by art direction, not just aesthetics.'
-              }
-              className="type-h2 text-[#F6F7F3] text-balance"
-            />
+            {(settings.about_headline ??
+              'Photography driven by art direction, not just aesthetics.') && (
+              <RevealText
+                as="h2"
+                text={
+                  settings.about_headline ??
+                  'Photography driven by art direction, not just aesthetics.'
+                }
+                className="type-h2 text-[#F6F7F3] text-balance"
+              />
+            )}
 
-            <p className="text-sm sm:text-lg text-[#A9AEA4] leading-relaxed w-full">
-              {settings.about_bio}
-            </p>
+            {settings.about_bio && (
+              <p className="text-sm sm:text-lg text-[#A9AEA4] leading-relaxed w-full">
+                {settings.about_bio}
+              </p>
+            )}
 
             {/* Signature lockup */}
             <div className="flex items-center gap-3 pt-1 sm:pt-2">
@@ -89,10 +97,13 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
               </div>
               <div>
                 <h4 className="text-sm font-bold text-[#F6F7F3]">{settings.creator_name}</h4>
-                <p className="text-xs text-[#A0A49B]">
-                  {settings.about_signature_role ||
-                    'Photographer & Creative Director since 2018'}
-                </p>
+                {(settings.about_signature_role ??
+                  'Photographer & Creative Director since 2018') && (
+                  <p className="text-xs text-[#A0A49B]">
+                    {settings.about_signature_role ??
+                      'Photographer & Creative Director since 2018'}
+                  </p>
+                )}
               </div>
             </div>
           </div>

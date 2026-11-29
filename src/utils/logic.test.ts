@@ -763,3 +763,41 @@ test('WhatsApp sanitization and resolution normalize Nigerian/international numb
     }
   }
 });
+
+test('normalizeSettingsPatch allows clearing and re-adding text & WhatsApp fields without resurrecting old values', () => {
+  const base = {
+    ...INITIAL_CONTENT.settings,
+    contact_whatsapp: '+234 803 777 8899',
+    whatsapp_number: '2348037778899',
+    chat_owner_whatsapp: '2348037778899',
+    contact_phone: '+234 803 777 8899',
+    about_headline: 'Original Headline',
+    footer_tagline: 'Original Tagline',
+  };
+
+  // Clearing WhatsApp & text fields must persist as empty strings
+  const cleared = normalizeSettingsPatch(base, {
+    contact_whatsapp: '',
+    about_headline: '',
+    footer_tagline: '',
+  });
+  assert.equal(cleared.contact_whatsapp, '');
+  assert.equal(cleared.whatsapp_number, '');
+  assert.equal(cleared.chat_owner_whatsapp, '');
+  assert.equal(cleared.contact_phone, '');
+  assert.equal(cleared.about_headline, '');
+  assert.equal(cleared.footer_tagline, '');
+
+  // Re-adding values afterward must restore synced values cleanly
+  const readded = normalizeSettingsPatch(cleared, {
+    contact_whatsapp: '0809 444 5566',
+    about_headline: 'Fresh Brand Story',
+    footer_tagline: 'Fresh Footer Copy',
+  });
+  assert.equal(readded.contact_whatsapp, '0809 444 5566');
+  assert.equal(readded.whatsapp_number, '2348094445566');
+  assert.equal(readded.chat_owner_whatsapp, '2348094445566');
+  assert.equal(readded.about_headline, 'Fresh Brand Story');
+  assert.equal(readded.footer_tagline, 'Fresh Footer Copy');
+});
+

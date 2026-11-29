@@ -192,6 +192,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     type: 'success' | 'error' | 'info';
   } | null>(null);
   const [saveState, setSaveState] = useState<'saved' | 'dirty' | 'saving' | 'draft'>('saved');
+  const [activeUploads, setActiveUploads] = useState(0);
   const [confirmDiscardModal, setConfirmDiscardModal] = useState<{
     title: string;
     message: string;
@@ -573,27 +574,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setUploadingCategoryCover(true);
     setCategoryError(null);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Failed to read image file.'));
-        reader.readAsDataURL(file);
-      });
-      const asset = await registerMediaAsset({
-        url: dataUrl,
-        storage_path: `categories/${file.name}`,
-        alt_text: `${editingCategoryModal.name || 'Category'} cover image`,
-        mime_type: file.type || 'image/jpeg',
-        file_size_bytes: file.size,
-        folder: 'categories',
-        tags: ['category', 'cover'],
-        is_private: false,
-      });
-      if (!asset?.url) {
-        setCategoryError(getLastError() || 'Could not upload category cover image.');
-        return;
-      }
-      setEditingCategoryModal((prev) => (prev ? { ...prev, cover_image: asset.url } : prev));
+      const uploadedUrl = await uploadSingleImageFile(file);
+      setEditingCategoryModal((prev) => (prev ? { ...prev, cover_image: uploadedUrl } : prev));
       notify('Category cover image uploaded');
     } catch (err: any) {
       setCategoryError(err?.message || 'Could not upload category cover image.');
@@ -778,8 +760,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       category: cleanCategory,
       cover_image: resolvedCover,
       gallery_images: cleanGallery,
-      summary: editingProject.summary || editingProject.description || cleanTitle,
-      description: editingProject.description || editingProject.summary || cleanTitle,
+      summary: (editingProject.summary ?? '').trim(),
+      description: (editingProject.description ?? '').trim(),
       status: targetStatus,
       published: targetStatus === 'published',
     };
@@ -889,12 +871,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               return;
             }
             ctx.drawImage(img, 0, 0, targetW, targetH);
-            const targetMime = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
+            let targetMime = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
             let quality = 0.84;
             let compressed = canvas.toDataURL(targetMime, quality);
-            while (compressed.length > 1_800_000 && quality > 0.52) {
+            // iOS Safari silently ignores 'image/webp' in canvas.toDataURL and outputs huge uncompressed PNG.
+            if (targetMime === 'image/webp' && !compressed.startsWith('data:image/webp')) {
+              targetMime = 'image/jpeg';
+              compressed = canvas.toDataURL(targetMime, quality);
+            }
+            while (compressed.length > 1_800_000 && quality > 0.5) {
               quality = Number((quality - 0.12).toFixed(2));
               compressed = canvas.toDataURL(targetMime, quality);
+            }
+            // If still large (e.g. high-detail 48MP mobile camera photo), downscale cleanly
+            if (compressed.length > 1_800_000) {
+              const smallerCanvas = document.createElement('canvas');
+              const smallerScale = Math.min(0.7, 1280 / Math.max(targetW, targetH));
+              smallerCanvas.width = Math.max(1, Math.round(targetW * smallerScale));
+              smallerCanvas.height = Math.max(1, Math.round(targetH * smallerScale));
+              const sCtx = smallerCanvas.getContext('2d');
+              if (sCtx) {
+                sCtx.drawImage(canvas, 0, 0, smallerCanvas.width, smallerCanvas.height);
+                targetMime = 'image/jpeg';
+                compressed = smallerCanvas.toDataURL(targetMime, 0.78);
+              }
             }
             resolve({
               dataUrl: compressed,
@@ -919,23 +919,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   };
 
+  const isSupportedImageFile = (file: File): boolean =>
+    Boolean(
+      (file.type && file.type.startsWith('image/')) ||
+        /\.(jpe?g|png|webp|gif|avif|svg|ico|heic|heif)$/i.test(file.name || '')
+    );
+
   const uploadSingleImageFile = async (file: File): Promise<string> => {
-    const optimized = await readAndOptimizeImageFile(file);
-    const asset = await registerMediaAsset({
-      storage_path: `uploads/${file.name}`,
-      url: optimized.dataUrl,
-      alt_text: file.name.replace(/\.[^.]+$/, ''),
-      width: optimized.width,
-      height: optimized.height,
-      file_size_bytes: optimized.sizeBytes,
-      mime_type: optimized.mimeType,
-      tags: ['uploaded', 'selected-work'],
-      folder: 'portfolio',
-    });
-    if (!asset?.url) {
-      throw new Error(getLastError() || `Failed to upload ${file.name} to storage.`);
+    setActiveUploads((c) => c + 1);
+    try {
+      const optimized = await readAndOptimizeImageFile(file);
+      const asset = await registerMediaAsset({
+        storage_path: `uploads/${file.name}`,
+        url: optimized.dataUrl,
+        alt_text: file.name.replace(/\.[^.]+$/, ''),
+        width: optimized.width,
+        height: optimized.height,
+        file_size_bytes: optimized.sizeBytes,
+        mime_type: optimized.mimeType,
+        tags: ['uploaded', 'selected-work'],
+        folder: 'portfolio',
+      });
+      if (!asset?.url) {
+        throw new Error(getLastError() || `Failed to upload ${file.name} to storage.`);
+      }
+      return asset.url;
+    } finally {
+      setActiveUploads((c) => Math.max(0, c - 1));
     }
-    return asset.url;
   };
 
   // Single image file upload helper
@@ -952,7 +963,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Multi-file batch uploader for Selected Work galleries (supports 50-200+ photographs)
   const handleBatchGalleryUpload = async (fileList: FileList | File[]) => {
-    const files = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    const files = Array.from(fileList).filter(isSupportedImageFile);
     if (files.length === 0) {
       notify('Please select image files (JPG, PNG, WebP, AVIF).', 'error');
       return;
@@ -1915,7 +1926,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             }`}
                           >
                             <Clock className="w-3.5 h-3.5" />
-                            {saveState === 'dirty'
+                            {activeUploads > 0
+                              ? `Uploading (${activeUploads})...`
+                              : saveState === 'dirty'
                               ? 'Unsaved changes'
                               : saveState === 'saving'
                               ? 'Saving...'
@@ -1926,18 +1939,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                           <button
                             type="button"
+                            disabled={activeUploads > 0 || saveState === 'saving'}
                             onClick={() => handleSaveSectionEditor(false)}
-                            className="px-4 py-2 rounded-full bg-[#F4F6FA] hover:bg-zinc-200 text-xs font-extrabold text-[#141519] cursor-pointer"
+                            className="px-4 py-2 rounded-full bg-[#F4F6FA] hover:bg-zinc-200 text-xs font-extrabold text-[#141519] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Save Draft
                           </button>
 
                           <button
                             type="button"
+                            disabled={activeUploads > 0 || saveState === 'saving'}
                             onClick={() => handleSaveSectionEditor(true)}
-                            className="px-5 py-2 rounded-full bg-[#141519] hover:bg-zinc-800 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                            className="px-5 py-2 rounded-full bg-[#141519] hover:bg-zinc-800 text-white text-xs font-extrabold cursor-pointer shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                           >
-                            Publish
+                            {activeUploads > 0 ? 'Uploading...' : 'Publish'}
                           </button>
                         </div>
                       </div>
@@ -2712,14 +2727,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 />
                               </div>
 
-                              <div>
-                                <label className="block text-xs font-extrabold text-[#141519] mb-1.5">
-                                  Hero Photograph
-                                </label>
-                                <div className="flex items-center gap-3">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label className="block text-xs font-extrabold text-[#141519]">
+                                    Hero Photograph
+                                  </label>
+                                  {sectionDraftSettings.hero_image_url && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSectionDraftSettings({
+                                          ...sectionDraftSettings,
+                                          hero_image_url: '',
+                                        });
+                                        setSaveState('dirty');
+                                      }}
+                                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                                    >
+                                      Remove Photo
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2.5">
+                                  {sectionDraftSettings.hero_image_url && (
+                                    <img
+                                      src={sectionDraftSettings.hero_image_url}
+                                      alt="Hero preview"
+                                      className="w-11 h-11 rounded-xl object-cover border border-zinc-200 shrink-0 bg-zinc-900"
+                                    />
+                                  )}
                                   <input
                                     type="text"
-                                    value={sectionDraftSettings.hero_image_url}
+                                    value={sectionDraftSettings.hero_image_url || ''}
                                     onChange={(e) => {
                                       setSectionDraftSettings({
                                         ...sectionDraftSettings,
@@ -2728,7 +2767,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       setSaveState('dirty');
                                     }}
                                     placeholder="Image URL or upload..."
-                                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
+                                    className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
                                   />
                                   <label className="px-3.5 py-2.5 rounded-xl bg-[#141519] text-white text-xs font-extrabold cursor-pointer shrink-0 flex items-center gap-1.5">
                                     <Upload className="w-3.5 h-3.5" />
@@ -2745,7 +2784,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                               prev ? { ...prev, hero_image_url: url } : prev
                                             );
                                             setSaveState('dirty');
-                                            notify('Hero photograph uploaded — click Save Section to publish');
+                                            notify('Hero photograph uploaded — click Publish to save');
                                           });
                                         }
                                         e.target.value = '';
@@ -3111,14 +3150,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 />
                               </div>
 
-                              <div>
-                                <label className="block text-xs font-extrabold text-[#141519] mb-1.5">
-                                  Studio / Portrait Photograph
-                                </label>
-                                <div className="flex items-center gap-3">
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label className="block text-xs font-extrabold text-[#141519]">
+                                    Studio / Portrait Photograph
+                                  </label>
+                                  {(sectionDraftSettings.studio_image_url || sectionDraftSettings.about_image_url) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSectionDraftSettings({
+                                          ...sectionDraftSettings,
+                                          studio_image_url: '',
+                                          about_image_url: '',
+                                        });
+                                        setSaveState('dirty');
+                                      }}
+                                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                                    >
+                                      Remove Photo
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2.5">
+                                  {(sectionDraftSettings.studio_image_url || sectionDraftSettings.about_image_url) && (
+                                    <img
+                                      src={sectionDraftSettings.studio_image_url || sectionDraftSettings.about_image_url}
+                                      alt="Studio portrait preview"
+                                      className="w-11 h-11 rounded-xl object-cover border border-zinc-200 shrink-0 bg-zinc-900"
+                                    />
+                                  )}
                                   <input
                                     type="text"
-                                    value={sectionDraftSettings.studio_image_url}
+                                    value={sectionDraftSettings.studio_image_url || ''}
                                     onChange={(e) => {
                                       setSectionDraftSettings({
                                         ...sectionDraftSettings,
@@ -3127,10 +3191,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       });
                                       setSaveState('dirty');
                                     }}
-                                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
+                                    placeholder="Image URL or upload..."
+                                    className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-white border border-zinc-200 text-xs font-semibold"
                                   />
-                                  <label className="px-3.5 py-2.5 rounded-xl bg-[#141519] text-white text-xs font-extrabold cursor-pointer shrink-0">
-                                    Upload
+                                  <label className="px-3.5 py-2.5 rounded-xl bg-[#141519] text-white text-xs font-extrabold cursor-pointer shrink-0 flex items-center gap-1.5">
+                                    <Upload className="w-3.5 h-3.5" />
+                                    <span>Upload</span>
                                     <input
                                       type="file"
                                       accept="image/*"
@@ -3149,7 +3215,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                                 : prev
                                             );
                                             setSaveState('dirty');
-                                            notify('Studio photograph uploaded — click Save Section to publish');
+                                            notify('Studio photograph uploaded — click Publish to save');
                                           });
                                         }
                                         e.target.value = '';
@@ -6088,19 +6154,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <label className="px-3.5 py-1.5 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer flex items-center gap-1.5">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Upload from Device</span>
+                      <span>{activeUploads > 0 ? `Uploading (${activeUploads})...` : 'Upload from Device'}</span>
                       <input
                         type="file"
                         accept="image/*"
+                        multiple
                         className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            handleFileUploadToCallback(file, () => {
-                              notify(`Uploaded "${file.name}"`);
-                            });
-                          }
+                        onChange={async (e) => {
+                          const files = Array.from(e.target.files || []).filter(isSupportedImageFile);
                           e.target.value = '';
+                          if (files.length === 0) return;
+                          let uploaded = 0;
+                          for (const file of files) {
+                            try {
+                              await uploadSingleImageFile(file);
+                              uploaded += 1;
+                            } catch (err: any) {
+                              notify(err?.message || `Could not upload ${file.name}`, 'error');
+                            }
+                          }
+                          if (uploaded > 0) {
+                            notify(
+                              uploaded === 1
+                                ? `Uploaded "${files[0].name}"`
+                                : `Uploaded ${uploaded} images to Media Library`
+                            );
+                          }
                         }}
                       />
                     </label>
@@ -6811,6 +6890,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         data-testid="settings-brand-save-btn"
+                        disabled={activeUploads > 0}
                         onClick={async () => {
                           if (!settingsDraft) return;
                           const ok = await updateSettings(settingsDraft);
@@ -6820,9 +6900,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }
                           notify('Brand & contact information saved');
                         }}
-                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer"
+                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Save & Publish
+                        {activeUploads > 0 ? 'Uploading...' : 'Save & Publish'}
                       </button>
                     </div>
                   </div>
@@ -7701,6 +7781,67 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onChange={(e) =>
                   setEditingService({ ...editingService, description: e.target.value })
                 }
+                placeholder="Describe this photography service..."
+                className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 text-xs font-semibold"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-extrabold mb-1.5">
+                Service Cover Photograph (Optional)
+              </label>
+              <div className="flex items-center gap-3 mb-2">
+                {editingService.image_url ? (
+                  <img
+                    src={editingService.image_url}
+                    alt={editingService.title || 'Service'}
+                    className="w-14 h-10 rounded-xl object-cover border border-zinc-200 shrink-0 bg-zinc-900"
+                  />
+                ) : (
+                  <div className="w-14 h-10 rounded-xl bg-zinc-100 border border-dashed border-zinc-300 flex items-center justify-center text-[10px] font-bold text-zinc-400 shrink-0">
+                    None
+                  </div>
+                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <label className="px-3.5 py-2 rounded-xl bg-[#141519] text-white text-xs font-extrabold cursor-pointer">
+                    {activeUploads > 0 ? 'Uploading...' : 'Upload Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) {
+                          handleFileUploadToCallback(file, (url) => {
+                            setEditingService((prev) =>
+                              prev ? { ...prev, image_url: url } : prev
+                            );
+                            notify('Service photo uploaded');
+                          });
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {editingService.image_url && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingService({ ...editingService, image_url: '' })
+                      }
+                      className="px-3 py-2 rounded-xl bg-zinc-100 text-zinc-600 hover:text-rose-600 text-xs font-bold cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                type="text"
+                placeholder="Or paste image URL (https://...)"
+                value={editingService.image_url || ''}
+                onChange={(e) =>
+                  setEditingService({ ...editingService, image_url: e.target.value })
+                }
                 className="w-full px-3.5 py-2 rounded-xl border border-zinc-200 text-xs font-semibold"
               />
             </div>
@@ -7714,6 +7855,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
               <button
                 type="button"
+                disabled={activeUploads > 0}
                 onClick={async () => {
                   if (!editingService.title?.trim()) {
                     notify('Service title is required', 'error');
@@ -7722,7 +7864,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   const cleanService = {
                     ...editingService,
                     title: editingService.title.trim(),
-                    description: (editingService.description || editingService.title).trim(),
+                    description: (editingService.description ?? '').trim(),
+                    image_url: (editingService.image_url ?? '').trim(),
                   };
                   const ok = editingService.id
                     ? await updateService(editingService.id, cleanService)
@@ -7734,9 +7877,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   setEditingService(null);
                   notify('Service saved');
                 }}
-                className="px-5 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer"
+                className="px-5 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Save Service
+                {activeUploads > 0 ? 'Uploading...' : 'Save Service'}
               </button>
             </div>
           </div>

@@ -196,6 +196,7 @@ export class CMSDataService {
 
   private initialSyncPromise: Promise<void> = Promise.resolve();
   private lastCloudSyncAt = 0;
+  private lastLocalMutationMs = 0;
   private hasHydratedFromCloud = false;
   private cloudStateVersion = 0;
   private lastMutationActor = 'system';
@@ -356,7 +357,7 @@ export class CMSDataService {
       ]);
       return;
     }
-    const maxAgeMs = IS_SERVERLESS_RUNTIME ? 1000 : 2500;
+    const maxAgeMs = IS_SERVERLESS_RUNTIME ? 1000 : 10_000;
     if (force || Date.now() - this.lastCloudSyncAt > maxAgeMs) {
       await Promise.race([
         this.syncWithSupabaseCloud(),
@@ -559,6 +560,106 @@ export class CMSDataService {
     return { upgradedState, didMigrate };
   }
 
+  private async downloadStorageSnapshotNoCache(
+    privateBucket: string
+  ): Promise<{
+    state: Partial<CMSContentState> | null;
+    updatedAt: number;
+    missing: boolean;
+    error: string | null;
+    source: string | null;
+  }> {
+    const sb = getSupabaseAdmin();
+    if (!sb) {
+      return { state: null, updatedAt: 0, missing: false, error: 'Supabase client unavailable', source: null };
+    }
+
+    // 1. Prefer immutable versioned snapshots (snapshots/cms-state-<ms>-<hex>.json).
+    // Because every save writes a brand-new unique filename, Supabase/Cloudflare CDN can NEVER serve stale cached bytes!
+    try {
+      const { data: snapList, error: listErr } = await sb.storage
+        .from(privateBucket)
+        .list('snapshots', {
+          limit: 5,
+          sortBy: { column: 'name', order: 'desc' },
+        });
+
+      if (!listErr && Array.isArray(snapList) && snapList.length > 0) {
+        const latestFile = snapList
+          .filter((f) => typeof f.name === 'string' && f.name.startsWith('cms-state-') && f.name.endsWith('.json'))
+          .sort((a, b) => b.name.localeCompare(a.name))[0];
+
+        if (latestFile) {
+          const objectPath = `snapshots/${latestFile.name}`;
+          const { data, error } = await sb.storage.from(privateBucket).download(objectPath);
+          if (!error && data) {
+            const text = await data.text();
+            const parsed = JSON.parse(text) as Partial<CMSContentState>;
+            if (parsed && parsed.settings && !isLegacyPortugueseState(parsed)) {
+              const nameTsMatch = latestFile.name.match(/^cms-state-(\d+)-/);
+              const nameTs = nameTsMatch ? Number(nameTsMatch[1]) : 0;
+              const bodyTs = Date.parse(parsed.lastRevalidatedAt || '') || 0;
+              return {
+                state: parsed,
+                updatedAt: Math.max(bodyTs, nameTs),
+                missing: false,
+                error: null,
+                source: objectPath,
+              };
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to legacy cms-database-state.json lookup
+    }
+
+    // 2. Fallback to legacy cms-database-state.json via cache-busted authenticated REST fetch
+    const { url, serviceKey } = resolveSupabaseCredentials();
+    if (url && serviceKey) {
+      try {
+        const endpoint = `${url.replace(/\/$/, '')}/storage/v1/object/authenticated/${encodeURIComponent(
+          privateBucket
+        )}/cms-database-state.json?_cb=${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            'Cache-Control': 'no-cache, no-store, max-age=0',
+            Pragma: 'no-cache',
+          },
+        });
+        if (res.status === 404 || res.status === 400) {
+          return { state: null, updatedAt: 0, missing: true, error: null, source: null };
+        }
+        if (res.ok) {
+          const text = await res.text();
+          const parsed = JSON.parse(text) as Partial<CMSContentState>;
+          if (parsed && parsed.settings && !isLegacyPortugueseState(parsed)) {
+            return {
+              state: parsed,
+              updatedAt: Date.parse(parsed.lastRevalidatedAt || '') || 0,
+              missing: false,
+              error: null,
+              source: 'cms-database-state.json',
+            };
+          }
+        }
+      } catch (err: any) {
+        return {
+          state: null,
+          updatedAt: 0,
+          missing: false,
+          error: err?.message || 'Storage snapshot read failed',
+          source: null,
+        };
+      }
+    }
+
+    return { state: null, updatedAt: 0, missing: true, error: null, source: null };
+  }
+
   private async syncWithSupabaseCloud(): Promise<void> {
     const sb = getSupabaseAdmin();
     if (!sb || this.pendingCloudUpload) return;
@@ -582,7 +683,7 @@ export class CMSDataService {
           .select('state_json, version, updated_at')
           .eq('id', 'primary')
           .maybeSingle(),
-        sb.storage.from(privateBucket).download('cms-database-state.json'),
+        this.downloadStorageSnapshotNoCache(privateBucket),
       ]);
 
       // 1. Evaluate cms_app_state table read
@@ -591,9 +692,11 @@ export class CMSDataService {
         if (!error && data && data.state_json && typeof data.state_json === 'object') {
           tableState = data.state_json as Partial<CMSContentState>;
           tableVersion = Number(data.version || 0);
-          tableUpdatedAt = Date.parse(
-            data.updated_at || (tableState.lastRevalidatedAt as string) || ''
-          ) || 0;
+          tableUpdatedAt =
+            Math.max(
+              Date.parse(data.updated_at || '') || 0,
+              Date.parse((tableState.lastRevalidatedAt as string) || '') || 0
+            );
         } else if (!error && !data) {
           tableMissing = true;
         } else if (error) {
@@ -613,34 +716,13 @@ export class CMSDataService {
         tableReadError = tableResult.reason?.message || 'cms_app_state read failed';
       }
 
-      // 2. Evaluate Storage snapshot read
+      // 2. Evaluate Storage snapshot read (immutable snapshots/ preferred, zero CDN cache)
       if (storageResult.status === 'fulfilled') {
-        const { data, error } = storageResult.value;
-        if (!error && data) {
-          try {
-            const text = await data.text();
-            const parsed = JSON.parse(text) as Partial<CMSContentState>;
-            if (parsed && parsed.settings && !isLegacyPortugueseState(parsed)) {
-              storageState = parsed;
-              storageUpdatedAt = Date.parse(parsed.lastRevalidatedAt || '') || 0;
-            }
-          } catch (parseErr: any) {
-            storageReadError = parseErr?.message || 'Malformed cms-database-state.json';
-          }
-        } else if (error) {
-          const errMsg = String(error.message || '').toLowerCase();
-          const statusCode = Number((error as any)?.statusCode || (error as any)?.status || 0);
-          if (
-            statusCode === 404 ||
-            errMsg.includes('not found') ||
-            errMsg.includes('does not exist') ||
-            errMsg.includes('no such')
-          ) {
-            storageMissing = true;
-          } else {
-            storageReadError = error.message;
-          }
-        }
+        const snap = storageResult.value;
+        storageState = snap.state;
+        storageUpdatedAt = snap.updatedAt;
+        storageMissing = snap.missing;
+        storageReadError = snap.error;
       } else {
         storageReadError = storageResult.reason?.message || 'Storage snapshot read failed';
       }
@@ -650,28 +732,54 @@ export class CMSDataService {
 
       // Pick the authoritative newest remote snapshot
       let chosenRemote: Partial<CMSContentState> | null = null;
+      let chosenRemoteUpdatedAt = 0;
       let chosenEngine: 'cms_app_state' | 'storage-snapshot' | 'dual' = 'cms_app_state';
 
       if (tableState && storageState) {
         if (tableUpdatedAt >= storageUpdatedAt) {
           chosenRemote = tableState;
+          chosenRemoteUpdatedAt = tableUpdatedAt;
           chosenEngine = 'dual';
         } else {
           chosenRemote = storageState;
+          chosenRemoteUpdatedAt = storageUpdatedAt;
           chosenEngine = 'dual';
         }
       } else if (tableState) {
         chosenRemote = tableState;
+        chosenRemoteUpdatedAt = tableUpdatedAt;
         chosenEngine = 'cms_app_state';
       } else if (storageState) {
         chosenRemote = storageState;
+        chosenRemoteUpdatedAt = storageUpdatedAt;
         chosenEngine = 'storage-snapshot';
       }
 
       if (chosenRemote && chosenRemote.settings && !isLegacyPortugueseState(chosenRemote)) {
+        // Anti-rollback guard: once hydrated, NEVER allow a strictly older remote snapshot
+        // to overwrite newer confirmed in-memory edits.
+        const localUpdatedAt = Math.max(
+          this.lastLocalMutationMs,
+          Date.parse(this.state.lastRevalidatedAt || '') || 0
+        );
+        if (
+          this.hasHydratedFromCloud &&
+          localUpdatedAt > 0 &&
+          chosenRemoteUpdatedAt > 0 &&
+          chosenRemoteUpdatedAt < localUpdatedAt
+        ) {
+          this.lastCloudSyncAt = Date.now();
+          return;
+        }
+
         const { upgradedState, didMigrate } = this.applyStateMigrations(chosenRemote);
         this.state = upgradedState;
         this.hasHydratedFromCloud = true;
+        this.lastLocalMutationMs = Math.max(
+          this.lastLocalMutationMs,
+          chosenRemoteUpdatedAt,
+          Date.parse(upgradedState.lastRevalidatedAt || '') || 0
+        );
         this.cloudStateVersion = Math.max(this.cloudStateVersion, tableVersion);
         this.lastCloudSyncAt = Date.now();
         this.cloudSyncStatus = {
@@ -683,8 +791,9 @@ export class CMSDataService {
         };
         this.invalidatePublicCache();
         this.writeLocalFile(this.state);
-        // Backfill the other cloud engine or persist schema migrations if needed
-        if (didMigrate || (tableState && storageMissing) || (storageState && tableMissing)) {
+        // Only backfill if schema actually migrated or storage is empty while DB table has data.
+        // CRITICAL: Never re-upload just because optional cms_app_state table is absent!
+        if (didMigrate || (tableState && storageMissing)) {
           this.enqueueCloudStateUpload();
         }
         return;
@@ -823,18 +932,29 @@ export class CMSDataService {
         storageOk = true;
       }
 
-      const { data: files, error: fErr } = await sb.storage
-        .from(diagnostics.privateBucket)
-        .list('', { search: 'cms-database-state.json' });
-      if (!fErr && Array.isArray(files)) {
-        stateFileSynced = files.some((f) => f.name === 'cms-database-state.json');
-      }
+      const [rootFilesRes, snapFilesRes] = await Promise.all([
+        sb.storage.from(diagnostics.privateBucket).list('', { search: 'cms-database-state.json' }),
+        sb.storage.from(diagnostics.privateBucket).list('snapshots', { limit: 1 }),
+      ]);
+      const hasLegacy =
+        !rootFilesRes.error &&
+        Array.isArray(rootFilesRes.data) &&
+        rootFilesRes.data.some((f) => f.name === 'cms-database-state.json');
+      const hasImmutable =
+        !snapFilesRes.error &&
+        Array.isArray(snapFilesRes.data) &&
+        snapFilesRes.data.some((f) => f.name.startsWith('cms-state-'));
+      stateFileSynced = hasImmutable || hasLegacy;
       if (!stateFileSynced && this.hasHydratedFromCloud) {
+        const snapName = `snapshots/cms-state-${String(Date.now()).padStart(15, '0')}-${crypto
+          .randomBytes(4)
+          .toString('hex')}.json`;
         const { error: upErr } = await sb.storage
           .from(diagnostics.privateBucket)
-          .upload('cms-database-state.json', Buffer.from(JSON.stringify(this.state, null, 2)), {
+          .upload(snapName, Buffer.from(JSON.stringify(this.state, null, 2)), {
             contentType: 'application/json',
-            upsert: true,
+            cacheControl: '0',
+            upsert: false,
           });
         if (!upErr) {
           stateFileSynced = true;
@@ -955,7 +1075,14 @@ export class CMSDataService {
         await this.ensureSupabaseBuckets();
         while (this.cloudUploadDirty) {
           this.cloudUploadDirty = false;
-          const nowIso = new Date().toISOString();
+          const nowMs = Math.max(
+            Date.now(),
+            this.lastLocalMutationMs,
+            (Date.parse(this.state.lastRevalidatedAt || '') || 0) + 1
+          );
+          const nowIso = new Date(nowMs).toISOString();
+          this.state.lastRevalidatedAt = nowIso;
+          this.lastLocalMutationMs = nowMs;
           this.cloudStateVersion += 1;
           const version = this.cloudStateVersion;
           const snapshotClone = JSON.parse(JSON.stringify(this.state)) as CMSContentState;
@@ -963,16 +1090,22 @@ export class CMSDataService {
 
           // Dual-engine authoritative write:
           // Engine A: public.cms_app_state (PostgreSQL JSONB table)
-          // Engine B: studio-private/cms-database-state.json (Supabase Storage snapshot)
+          // Engine B: studio-private/snapshots/cms-state-<ms>-<hex>.json (immutable zero-CDN-cache Storage snapshot)
           let tableOk = false;
           let tableError: string | null = null;
           let storageOk = false;
           let storageError: string | null = null;
 
+          const immutableSnapshotPath = `snapshots/cms-state-${String(nowMs).padStart(
+            15,
+            '0'
+          )}-${crypto.randomBytes(4).toString('hex')}.json`;
+
           const uploadSnapshot = async () =>
-            sb.storage.from(privateBucket).upload('cms-database-state.json', payloadBuffer, {
+            sb.storage.from(privateBucket).upload(immutableSnapshotPath, payloadBuffer, {
               contentType: 'application/json',
-              upsert: true,
+              cacheControl: '0',
+              upsert: false,
             });
 
           const [tableRes, storageRes] = await Promise.allSettled([
@@ -1009,6 +1142,30 @@ export class CMSDataService {
             }
             if (!sErr) {
               storageOk = true;
+              // Best-effort mirror to legacy cms-database-state.json + prune snapshots older than latest 12
+              void sb.storage
+                .from(privateBucket)
+                .upload('cms-database-state.json', payloadBuffer, {
+                  contentType: 'application/json',
+                  cacheControl: '0',
+                  upsert: true,
+                })
+                .catch(() => {});
+              void sb.storage
+                .from(privateBucket)
+                .list('snapshots', { limit: 40, sortBy: { column: 'name', order: 'desc' } })
+                .then(({ data: list }) => {
+                  if (!Array.isArray(list) || list.length <= 12) return;
+                  const stalePaths = list
+                    .filter((f) => typeof f.name === 'string' && f.name.startsWith('cms-state-'))
+                    .sort((a, b) => b.name.localeCompare(a.name))
+                    .slice(12)
+                    .map((f) => `snapshots/${f.name}`);
+                  if (stalePaths.length > 0) {
+                    return sb.storage.from(privateBucket).remove(stalePaths);
+                  }
+                })
+                .catch(() => {});
             } else {
               storageError = sErr.message;
             }
@@ -1057,6 +1214,14 @@ export class CMSDataService {
     if (actor) {
       this.lastMutationActor = actor;
     }
+    const prevMs = Math.max(
+      this.lastLocalMutationMs,
+      Date.parse(nextState.lastRevalidatedAt || '') || 0
+    );
+    const nextMs = Math.max(Date.now(), prevMs + 1);
+    nextState.lastRevalidatedAt = new Date(nextMs).toISOString();
+    this.lastLocalMutationMs = nextMs;
+
     this.invalidatePublicCache();
     this.writeLocalFile(nextState);
     this.lastCloudSyncAt = Date.now();

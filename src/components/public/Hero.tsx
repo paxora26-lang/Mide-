@@ -133,7 +133,7 @@ export const Hero: React.FC<HeroProps> = ({
                     />
                     <div className="min-w-0">
                       <span className="text-[11px] font-medium text-[#A9AEA4] block">
-                        {settings.hero_featured_badge_label || 'Featured Case Study'}
+                        {settings.hero_featured_badge_label ?? 'Featured Case Study'}
                       </span>
                       <span className="text-sm font-semibold text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors block leading-snug truncate">
                         {featuredCase.title}
@@ -163,8 +163,8 @@ export const Hero: React.FC<HeroProps> = ({
           </div>
 
           {/* Right Column: Architectural Portrait Frame + Clean Stat Cards (5 columns) */}
-          <div className="lg:col-span-5 relative mt-5 sm:mt-0 flex flex-col items-center lg:items-end justify-self-end w-full">
-            <div className="relative w-full max-w-[295px] sm:max-w-[440px] lg:ml-auto aspect-[4/3.65] sm:aspect-[4/4.8] flex items-end justify-center lg:justify-end">
+          <div className="lg:col-span-5 relative mt-14 sm:mt-0 flex flex-col items-center lg:items-end justify-self-end w-full">
+            <div className="relative w-full max-w-[325px] sm:max-w-[440px] lg:ml-auto aspect-[4/3.65] sm:aspect-[4/4.8] flex items-end justify-center lg:justify-end">
               {/* Subtle Architectural Offset Frame */}
               <div className="absolute -bottom-1.5 sm:-bottom-2 right-1 sm:right-2 w-[84%] h-[88%] rounded-2xl sm:rounded-3xl border border-[#C5FF3D]/25 bg-[#C5FF3D]/[0.04] pointer-events-none" />
 
@@ -206,7 +206,7 @@ export const Hero: React.FC<HeroProps> = ({
                     </defs>
                     <text className="fill-[#F6F7F3] text-[8.2px] font-sans font-semibold uppercase tracking-[0.14em]">
                       <textPath href="#heroBadgeCircle" startOffset="0%">
-                        {settings.hero_stamp_text || '• AVAILABLE FOR PROJECTS • 2026'}
+                        {settings.hero_stamp_text ?? '• AVAILABLE FOR PROJECTS • 2026'}
                       </textPath>
                     </text>
                   </motion.svg>
@@ -292,33 +292,33 @@ export const Hero: React.FC<HeroProps> = ({
               <div
                 className={`grid ${
                   settings.hero_show_card_1 === true ? 'grid-cols-3' : 'grid-cols-2'
-                } gap-2 w-full max-w-[295px] mx-auto px-[4%] sm:hidden mt-4`}
+                } gap-2.5 w-full max-w-[325px] mx-auto px-[4%] sm:hidden mt-4`}
               >
                 {settings.hero_show_card_1 === true && (
-                  <div className="px-2.5 py-2 rounded-xl bg-[#151813] border border-white/10 space-y-0.5 text-center">
+                  <div className="px-2.5 py-2.5 rounded-xl bg-[#151813] border border-white/10 space-y-1 text-center">
                     <p className="text-xs font-bold text-[#F6F7F3] leading-none tabular-nums">
                       {settings.hero_card_1_title ?? `${settings.about_experience_years} years`}
                     </p>
-                    <p className="text-[11px] text-[#A9AEA4] leading-tight truncate">
+                    <p className="text-[11px] text-[#A9AEA4] leading-tight">
                       {settings.hero_card_1_subtitle ?? 'of craft'}
                     </p>
                   </div>
                 )}
 
-                <div className="px-2.5 py-2 rounded-xl bg-[#151813] border border-white/10 space-y-0.5 text-center">
+                <div className="px-2.5 py-2.5 rounded-xl bg-[#151813] border border-white/10 space-y-1 text-center">
                   <p className="text-xs font-bold text-[#F6F7F3] leading-none tabular-nums">
                     {settings.hero_card_2_title ?? `+${settings.about_completed_projects}`}
                   </p>
-                  <p className="text-[11px] text-[#A9AEA4] leading-tight truncate">
+                  <p className="text-[11px] text-[#A9AEA4] leading-tight">
                     {settings.hero_card_2_subtitle ?? 'brands'}
                   </p>
                 </div>
 
-                <div className="px-2.5 py-2 rounded-xl bg-[#151813] border border-white/10 space-y-0.5 text-center">
+                <div className="px-2.5 py-2.5 rounded-xl bg-[#151813] border border-white/10 space-y-1 text-center">
                   <p className="text-xs font-bold text-[#F6F7F3] leading-none tabular-nums">
                     {settings.hero_card_3_title ?? '5.0 · 62'}
                   </p>
-                  <p className="text-[11px] text-[#A9AEA4] leading-tight truncate">
+                  <p className="text-[11px] text-[#A9AEA4] leading-tight">
                     {settings.hero_card_3_subtitle ?? 'client reviews'}
                   </p>
                 </div>

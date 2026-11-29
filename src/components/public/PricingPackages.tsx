@@ -145,7 +145,7 @@ export const PricingPackages: React.FC<PricingPackagesProps> = ({
                 data-testid={`package-card-${pkg.id}`}
                 className={`relative isolate group w-full h-full rounded-2xl sm:rounded-3xl p-5 sm:p-6 row-span-4 grid grid-rows-subgrid gap-y-0 cursor-pointer ${
                   isOddLastOnTablet ? 'md:col-span-2 lg:col-span-1' : ''
-                }`}
+                } ${idx === characterHostIdx && idx > 0 ? 'mt-12 md:mt-0' : ''}`}
               >
                 {/* Layer 0: Character hiding physically behind the card */}
                 {idx === characterHostIdx && <SectionCharacterHost section="pricing" />}

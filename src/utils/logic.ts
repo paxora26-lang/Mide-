@@ -425,34 +425,46 @@ export function normalizeSettingsPatch<T extends Record<string, any>>(
   // Sync WhatsApp / phone channels together whenever any one of them changes
   // Prioritize contact_whatsapp first so human-readable formatting is preserved while
   // whatsapp_number & chat_owner_whatsapp always carry clean international digits.
+  // Also allow explicit deletion (clearing to empty string) to clear paired aliases.
   const waKeys = ['contact_whatsapp', 'whatsapp_number', 'chat_owner_whatsapp'] as const;
   const changedWaKey = waKeys.find(
     (k) =>
       Object.prototype.hasOwnProperty.call(patch, k) &&
       patch[k] !== undefined &&
-      String(patch[k]).trim() !== '' &&
       patch[k] !== current[k]
   );
   if (changedWaKey) {
-    const updatedWa = String(patch[changedWaKey]).trim();
-    const sanitized = sanitizeWhatsAppNumber(updatedWa);
-    next.whatsapp_number = sanitized;
-    next.chat_owner_whatsapp = sanitized;
-    if (changedWaKey === 'contact_whatsapp') {
-      next.contact_whatsapp = updatedWa;
-      next.contact_phone = updatedWa;
-    } else {
-      if (
-        !Object.prototype.hasOwnProperty.call(patch, 'contact_whatsapp') ||
-        patch.contact_whatsapp === current.contact_whatsapp
-      ) {
-        next.contact_whatsapp = updatedWa;
-      }
+    const updatedWa = String(patch[changedWaKey] ?? '').trim();
+    if (updatedWa === '') {
+      next.contact_whatsapp = '';
+      next.whatsapp_number = '';
+      next.chat_owner_whatsapp = '';
       if (
         !Object.prototype.hasOwnProperty.call(patch, 'contact_phone') ||
         patch.contact_phone === current.contact_phone
       ) {
-        next.contact_phone = next.contact_whatsapp;
+        next.contact_phone = '';
+      }
+    } else {
+      const sanitized = sanitizeWhatsAppNumber(updatedWa);
+      next.whatsapp_number = sanitized;
+      next.chat_owner_whatsapp = sanitized;
+      if (changedWaKey === 'contact_whatsapp') {
+        next.contact_whatsapp = updatedWa;
+        next.contact_phone = updatedWa;
+      } else {
+        if (
+          !Object.prototype.hasOwnProperty.call(patch, 'contact_whatsapp') ||
+          patch.contact_whatsapp === current.contact_whatsapp
+        ) {
+          next.contact_whatsapp = updatedWa;
+        }
+        if (
+          !Object.prototype.hasOwnProperty.call(patch, 'contact_phone') ||
+          patch.contact_phone === current.contact_phone
+        ) {
+          next.contact_phone = next.contact_whatsapp;
+        }
       }
     }
   }

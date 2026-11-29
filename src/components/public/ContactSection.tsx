@@ -36,7 +36,7 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ settings }) => {
           </div>
 
           {/* Architectural Hairline Contact Channels List */}
-          <div className="lg:col-span-7 relative isolate">
+          <div className="lg:col-span-7 relative isolate mt-12 lg:mt-0">
             <SectionCharacterHost section="contact" />
             <div className="relative z-10 rounded-2xl sm:rounded-3xl bg-[#151813] border border-white/10 divide-y divide-white/8 overflow-hidden">
             <a

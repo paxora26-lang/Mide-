@@ -104,7 +104,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         initial={{ opacity: 0, y: -12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={transitions.cinematic}
-        className="sticky top-2 sm:top-4 z-40 studio-container transition-all duration-300"
+        className="sticky top-[max(0.5rem,env(safe-area-inset-top))] sm:top-4 z-40 studio-container transition-all duration-300"
       >
         <div
           className={`w-full pl-4 pr-1.5 sm:px-7 rounded-full transition-all duration-300 flex items-center justify-between gap-2 sm:gap-6 ${

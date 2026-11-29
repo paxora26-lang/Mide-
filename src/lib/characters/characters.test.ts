@@ -94,15 +94,18 @@ test('computeCharacterMotionSpec produces tucked hidden coordinates and protrudi
   assert.ok(lensDesktop.revealed.x > 0, 'Right-edge character moves rightward out from behind card');
 
   // Mobile visibility & side-to-top fallback prevents horizontal overflow on narrow phones
-  const lensMobileEnabled = computeCharacterMotionSpec(
-    { ...lens, mobile_visible: true },
+  // while keeping all 6 mascots clearly visible and proportionally scaled on iOS & Android
+  const lensMobileDefault = computeCharacterMotionSpec(lens, { isMobile: true, reducedMotion: false });
+  assert.equal(lensMobileDefault.visible, true, 'All 6 studio mascots default to visible on mobile');
+  assert.equal(lensMobileDefault.effectivePosition, 'top-right');
+  assert.ok(lensMobileDefault.sizePx < lensDesktop.sizePx, 'Mobile mascot size scales down cleanly');
+  assert.ok(Math.abs(lensMobileDefault.revealed.y) >= 38, 'Mobile mascot peeks clearly above its host card');
+
+  const lensMobileHidden = computeCharacterMotionSpec(
+    { ...lens, mobile_visible: false },
     { isMobile: true, reducedMotion: false }
   );
-  assert.equal(lensMobileEnabled.effectivePosition, 'top-right');
-  assert.ok(lensMobileEnabled.sizePx < lensDesktop.sizePx, 'Mobile mascot size scales down cleanly');
-
-  const lensMobileDefault = computeCharacterMotionSpec(lens, { isMobile: true, reducedMotion: false });
-  assert.equal(lensMobileDefault.visible, false, 'Side-edge lens defaults to hidden on narrow mobile');
+  assert.equal(lensMobileHidden.visible, false, 'Respects explicit mobile_visible: false override');
 });
 
 test('computeCharacterMotionSpec honors prefers-reduced-motion and animation speed presets', () => {

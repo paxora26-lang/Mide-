@@ -13,10 +13,11 @@ export const GreenCtaBanner: React.FC<GreenCtaBannerProps> = ({
   settings,
   onOpenBookingModal,
 }) => {
-  const bannerBadge = settings.availability_status || settings.cta_banner_badge || 'Bookings Open · Dec';
-  const bannerSubtext = settings.cta_banner_subheadline || settings.cta_banner_subtext || '';
+  const bannerBadge = settings.availability_status ?? settings.cta_banner_badge ?? 'Bookings Open · Dec';
+  const bannerSubtext = settings.cta_banner_subheadline ?? settings.cta_banner_subtext ?? '';
   const bannerButtonText =
-    settings.cta_banner_button_text || settings.cta_banner_button_label || 'Book a Session Now';
+    settings.cta_banner_button_text ?? settings.cta_banner_button_label ?? 'Book a Session Now';
+  const bannerHeadline = settings.cta_banner_headline ?? 'Shall we plan your next shoot?';
 
   return (
     <section className="py-8 sm:py-14 md:py-16 bg-[#090A08] border-b border-white/5 overflow-x-clip">
@@ -43,9 +44,11 @@ export const GreenCtaBanner: React.FC<GreenCtaBannerProps> = ({
                 </p>
               </div>
 
-              <h2 className="type-h1 text-[#090A08] max-w-xl text-balance">
-                {settings.cta_banner_headline || 'Shall we plan your next shoot?'}
-              </h2>
+              {bannerHeadline && (
+                <h2 className="type-h1 text-[#090A08] max-w-xl text-balance">
+                  {bannerHeadline}
+                </h2>
+              )}
 
               {bannerSubtext && (
                 <p className="text-[13px] sm:text-base text-[#090A08]/85 max-w-xl leading-relaxed font-medium">

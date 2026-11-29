@@ -53,9 +53,13 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
             {services.map((service, idx) => {
               const targetIdx = services.length >= 3 ? 2 : services.length - 1;
               return (
-                <StaggerItem key={service.id} className="h-full relative isolate">
-                  {idx === targetIdx && <SectionCharacterHost section="services" />}
-                  <motion.div
+                <StaggerItem
+                  key={service.id}
+                  className={`h-full ${idx === targetIdx && idx > 0 ? 'pt-12 md:pt-0' : ''}`}
+                >
+                  <div className="relative isolate h-full">
+                    {idx === targetIdx && <SectionCharacterHost section="services" />}
+                    <motion.div
                     role="button"
                     tabIndex={0}
                     whileHover={{ y: -3 }}
@@ -70,18 +74,34 @@ export const ServicesSection: React.FC<ServicesSectionProps> = ({
                     aria-label={`Request quote for ${service.title}`}
                     className="relative z-10 h-full p-4 sm:p-6 rounded-2xl bg-[#151813] border border-white/10 hover:border-[#C5FF3D]/40 hover:bg-[#1B1F19] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C5FF3D] transition-colors duration-200 flex flex-col justify-start gap-2.5 sm:gap-3 group cursor-pointer"
                   >
-                  <span className="text-[11px] font-semibold tabular-nums text-[#C5FF3D]">
-                    {service.number_code}
-                  </span>
+                    {service.image_url && (
+                      <div className="w-full aspect-[16/9] rounded-xl overflow-hidden bg-[#0D100C] border border-white/8 mb-1">
+                        <img
+                          src={service.image_url}
+                          alt={service.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    )}
 
-                  <h3 className="type-h3 text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors">
-                    {service.title}
-                  </h3>
+                    <span className="text-[11px] font-semibold tabular-nums text-[#C5FF3D]">
+                      {service.number_code}
+                    </span>
 
-                  <p className="text-xs sm:text-sm text-[#A9AEA4] leading-relaxed line-clamp-2">
-                    {service.description}
-                  </p>
-                  </motion.div>
+                    <h3 className="type-h3 text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors">
+                      {service.title}
+                    </h3>
+
+                    {service.description && (
+                      <p className="text-xs sm:text-sm text-[#A9AEA4] leading-relaxed line-clamp-2">
+                        {service.description}
+                      </p>
+                    )}
+                    </motion.div>
+                  </div>
                 </StaggerItem>
               );
             })}
