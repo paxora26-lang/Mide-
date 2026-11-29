@@ -430,6 +430,8 @@ export class CMSDataService {
       inFlight: this.cloudSyncStatus.inFlight,
       pendingCloudUpload: Boolean(this.pendingCloudUpload),
       missingVariables: diag.missingVariables,
+      detectedEnvKeys: diag.detectedEnvKeys,
+      urlIssue: diag.urlIssue,
     };
   }
 

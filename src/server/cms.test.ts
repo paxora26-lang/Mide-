@@ -13,6 +13,11 @@ import {
 import {
   PublicInquirySchema,
 } from '../lib/schemas.js';
+import {
+  getSupabaseDiagnostics,
+  resolveSupabaseCredentials,
+  sanitizeEnvValue,
+} from './supabaseAdmin.js';
 
 describe('CMS Backend, Edge Cache, CRM, Email Automation & WhatsApp Chat Integration Tests', () => {
   let tempFile: string;
@@ -527,5 +532,64 @@ describe('CMS Backend, Edge Cache, CRM, Email Automation & WhatsApp Chat Integra
     const reloaded = new CMSDataService(tempFile);
     assert.equal(reloaded.getAdminState().testimonials.length, 0);
     assert.equal(reloaded.getPublishedContent().testimonials.length, 0);
+  });
+
+  test('Supabase env parser strips quotes, supports Netlify aliases, ignores postgres:// URIs, and reports exact missing keys', () => {
+    const watchedKeys = [
+      'SUPABASE_URL',
+      'SUPABASE_PROJECT_URL',
+      'SUPABASE_DATABASE_URL',
+      'VITE_SUPABASE_URL',
+      'NEXT_PUBLIC_SUPABASE_URL',
+      'PUBLIC_SUPABASE_URL',
+      'NETLIFY_SUPABASE_URL',
+      'SUPABASE_SERVICE_ROLE_KEY',
+      'SUPABASE_SERVICE_ROLE',
+      'SUPABASE_SECRET_KEY',
+      'SUPABASE_SERVICE_KEY',
+      'SUPABASE_ADMIN_KEY',
+      'SUPABASE_PRIVATE_KEY',
+      'VITE_SUPABASE_SERVICE_ROLE_KEY',
+      'SUPABASE_ANON_KEY',
+      'VITE_SUPABASE_ANON_KEY',
+    ];
+    const backup = Object.fromEntries(watchedKeys.map((k) => [k, process.env[k]]));
+
+    try {
+      for (const k of watchedKeys) delete process.env[k];
+
+      assert.equal(sanitizeEnvValue('  "https://demo.supabase.co"  '), 'https://demo.supabase.co');
+      assert.equal(sanitizeEnvValue("'sb_secret_12345'\n"), 'sb_secret_12345');
+
+      // Case 1: Quoted values pasted from .env.example still resolve cleanly
+      process.env.SUPABASE_URL = '"https://demo-proj.supabase.co"';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = '"eyJhbGciOiJIUzI1NiJ9.secret"';
+      const quotedDiag = getSupabaseDiagnostics();
+      assert.equal(quotedDiag.configured, true);
+      assert.equal(resolveSupabaseCredentials().url, 'https://demo-proj.supabase.co');
+      assert.ok(quotedDiag.detectedEnvKeys.includes('SUPABASE_URL'));
+      assert.ok(quotedDiag.detectedEnvKeys.includes('SUPABASE_SERVICE_ROLE_KEY'));
+
+      // Case 2: Bare hostname + Netlify alias key
+      for (const k of watchedKeys) delete process.env[k];
+      process.env.SUPABASE_DATABASE_URL = 'demo-netlify.supabase.co';
+      process.env.SUPABASE_SERVICE_KEY = 'sb_secret_netlify_key';
+      assert.equal(getSupabaseDiagnostics().configured, true);
+      assert.equal(resolveSupabaseCredentials().url, 'https://demo-netlify.supabase.co');
+
+      // Case 3: Postgres URI in SUPABASE_DATABASE_URL gives explicit actionable urlIssue
+      for (const k of watchedKeys) delete process.env[k];
+      process.env.SUPABASE_DATABASE_URL = 'postgresql://postgres:pass@db.demo.supabase.co:5432/postgres';
+      const pgDiag = getSupabaseDiagnostics();
+      assert.equal(pgDiag.configured, false);
+      assert.ok(pgDiag.urlIssue?.includes('Postgres URI'));
+      assert.ok(pgDiag.missingVariables.includes('SUPABASE_URL'));
+      assert.ok(pgDiag.missingVariables.includes('SUPABASE_SERVICE_ROLE_KEY'));
+    } finally {
+      for (const k of watchedKeys) {
+        if (backup[k] === undefined) delete process.env[k];
+        else process.env[k] = backup[k];
+      }
+    }
   });
 });

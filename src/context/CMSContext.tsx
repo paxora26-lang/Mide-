@@ -66,6 +66,8 @@ export interface PersistenceStatus {
   inFlight: boolean;
   pendingCloudUpload: boolean;
   missingVariables: string[];
+  detectedEnvKeys?: string[];
+  urlIssue?: string | null;
 }
 
 interface CMSContextType {

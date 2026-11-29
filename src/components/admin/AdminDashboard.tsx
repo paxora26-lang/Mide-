@@ -612,10 +612,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setSupabaseHealthNote(msg);
         notify(msg, 'success');
       } else if (!res?.configured) {
-        const msg =
-          res?.persistence?.isServerless
-            ? 'Supabase keys are missing in Netlify Environment Variables.'
-            : 'Running in local persistent server mode (set SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY for cloud sync).';
+        const missing = (res?.persistence?.missingVariables || []).filter(
+          (k: string) => k === 'SUPABASE_URL' || k === 'SUPABASE_SERVICE_ROLE_KEY'
+        );
+        const detected = res?.persistence?.detectedEnvKeys || [];
+        const detail =
+          res?.persistence?.urlIssue ||
+          (missing.length > 0
+            ? `Missing in Function runtime: ${missing.join(', ')}.${
+                detected.length > 0 ? ` Detected: ${detected.join(', ')}.` : ''
+              } Ensure Scope includes "Functions" and redeploy.`
+            : 'Supabase keys are missing in Netlify Function runtime.');
+        const msg = res?.persistence?.isServerless
+          ? detail
+          : 'Running in local persistent server mode (set SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY for cloud sync).';
         setSupabaseHealthNote(msg);
         notify(msg, res?.persistence?.isServerless ? 'error' : 'info');
       } else {
@@ -1296,13 +1306,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             : 'Local JSON + /uploads'}
                         </span>
                       </div>
-                      <p className="text-[11px] opacity-80 truncate mt-0.5">
+                      <p className="text-[11px] opacity-80 mt-0.5 leading-snug">
                         {supabaseHealthNote ||
                           persistence?.lastError ||
                           (persistence?.lastSuccessAt
                             ? `Last verified cloud sync: ${new Date(persistence.lastSuccessAt).toLocaleString()}`
                             : persistence?.isServerless && !persistence?.configured
-                            ? 'Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Netlify Environment Variables to persist CMS changes.'
+                            ? persistence?.urlIssue ||
+                              `Function runtime missing: ${(
+                                persistence?.missingVariables?.filter(
+                                  (k) => k === 'SUPABASE_URL' || k === 'SUPABASE_SERVICE_ROLE_KEY'
+                                ) || ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY']
+                              ).join(', ')}${
+                                persistence?.detectedEnvKeys?.length
+                                  ? ` (Detected: ${persistence.detectedEnvKeys.join(', ')})`
+                                  : ''
+                              }. Check "Functions" scope in Netlify and redeploy.`
                             : 'All CMS edits save immediately and sync automatically to the live website.')}
                       </p>
                     </div>

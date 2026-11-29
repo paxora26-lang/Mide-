@@ -6,12 +6,53 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
  * NEVER import this module in client-side React components.
  */
 
+export function sanitizeEnvValue(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let val = raw.replace(/[\r\n]+/g, '').trim();
+  // Strip accidental surrounding double or single quotes pasted from .env files
+  if (
+    (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+    (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 const getServerEnv = (key: string): string => {
   if (typeof process !== 'undefined' && process.env && process.env[key]) {
-    return (process.env[key] as string).trim();
+    return sanitizeEnvValue(process.env[key]);
   }
   return '';
 };
+
+const URL_ENV_KEYS = [
+  'SUPABASE_URL',
+  'SUPABASE_PROJECT_URL',
+  'SUPABASE_DATABASE_URL',
+  'VITE_SUPABASE_URL',
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'PUBLIC_SUPABASE_URL',
+  'NETLIFY_SUPABASE_URL',
+] as const;
+
+const SERVICE_KEY_ENV_KEYS = [
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_SERVICE_ROLE',
+  'SUPABASE_SECRET_KEY',
+  'SUPABASE_SERVICE_KEY',
+  'SUPABASE_ADMIN_KEY',
+  'SUPABASE_PRIVATE_KEY',
+  'VITE_SUPABASE_SERVICE_ROLE_KEY',
+] as const;
+
+const ANON_KEY_ENV_KEYS = [
+  'SUPABASE_ANON_KEY',
+  'VITE_SUPABASE_ANON_KEY',
+  'NEXT_PUBLIC_SUPABASE_ANON_KEY',
+  'SUPABASE_PUBLISHABLE_KEY',
+  'VITE_SUPABASE_PUBLISHABLE_KEY',
+] as const;
 
 export interface SupabaseDiagnostics {
   configured: boolean;
@@ -25,36 +66,60 @@ export interface SupabaseDiagnostics {
   publicBucket: string;
   privateBucket: string;
   missingVariables: string[];
+  detectedEnvKeys: string[];
+  urlIssue: string | null;
+}
+
+function normalizeHttpUrl(raw: string): string {
+  if (!raw) return '';
+  // Skip Postgres connection URIs (e.g., postgres:// or postgresql://) if placed in SUPABASE_DATABASE_URL
+  if (/^postgres(ql)?:\/\//i.test(raw)) return '';
+  if (/^https?:\/\//i.test(raw)) return raw;
+  // Auto-prefix bare Supabase hostnames (e.g., xyz.supabase.co)
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+/i.test(raw) && !raw.includes(' ')) {
+    return `https://${raw}`;
+  }
+  return raw;
 }
 
 export function resolveSupabaseCredentials() {
-  const url =
-    getServerEnv('SUPABASE_URL') ||
-    getServerEnv('SUPABASE_PROJECT_URL') ||
-    getServerEnv('VITE_SUPABASE_URL');
+  let url = '';
+  for (const key of URL_ENV_KEYS) {
+    const candidate = normalizeHttpUrl(getServerEnv(key));
+    if (candidate) {
+      url = candidate;
+      break;
+    }
+  }
 
-  const anonKey =
-    getServerEnv('SUPABASE_ANON_KEY') ||
-    getServerEnv('VITE_SUPABASE_ANON_KEY') ||
-    getServerEnv('SUPABASE_PUBLISHABLE_KEY');
+  let anonKey = '';
+  for (const key of ANON_KEY_ENV_KEYS) {
+    const candidate = getServerEnv(key);
+    if (candidate) {
+      anonKey = candidate;
+      break;
+    }
+  }
 
-  // Prefer JWT service_role key (starts with eyJ) over short secret if both are set
-  const rawServiceRoleKey = getServerEnv('SUPABASE_SERVICE_ROLE_KEY');
-  const rawServiceRole = getServerEnv('SUPABASE_SERVICE_ROLE');
-  const rawSecretKey = getServerEnv('SUPABASE_SECRET_KEY');
-
+  // Prefer JWT service_role key (starts with eyJ) or Supabase secret key (sb_secret_) if multiple are set
+  const rawServiceCandidates = SERVICE_KEY_ENV_KEYS.map((k) => getServerEnv(k)).filter(Boolean);
   const serviceKey =
-    (rawServiceRoleKey.startsWith('eyJ') && rawServiceRoleKey) ||
-    (rawServiceRole.startsWith('eyJ') && rawServiceRole) ||
-    rawServiceRoleKey ||
-    rawServiceRole ||
-    rawSecretKey;
+    rawServiceCandidates.find((v) => v.startsWith('eyJ')) ||
+    rawServiceCandidates.find((v) => v.startsWith('sb_secret_')) ||
+    rawServiceCandidates[0] ||
+    '';
 
-  return { url, anonKey, serviceKey };
+  const detectedEnvKeys = [
+    ...URL_ENV_KEYS,
+    ...SERVICE_KEY_ENV_KEYS,
+    ...ANON_KEY_ENV_KEYS,
+  ].filter((key) => Boolean(getServerEnv(key)));
+
+  return { url, anonKey, serviceKey, detectedEnvKeys };
 }
 
 export function getSupabaseDiagnostics(): SupabaseDiagnostics {
-  const { url, anonKey, serviceKey } = resolveSupabaseCredentials();
+  const { url, anonKey, serviceKey, detectedEnvKeys } = resolveSupabaseCredentials();
 
   const isPlaceholder = (val: string) =>
     !val ||
@@ -62,12 +127,25 @@ export function getSupabaseDiagnostics(): SupabaseDiagnostics {
     val.includes('your-public-anon-key') ||
     val.includes('your-secret-service-role-key');
 
+  let urlIssue: string | null = null;
   const parsedUrlValid = (() => {
-    if (!url || isPlaceholder(url)) return false;
+    if (!url || isPlaceholder(url)) {
+      const rawDbUrl = getServerEnv('SUPABASE_DATABASE_URL');
+      if (rawDbUrl && /^postgres(ql)?:\/\//i.test(rawDbUrl)) {
+        urlIssue =
+          'SUPABASE_DATABASE_URL looks like a Postgres URI; set SUPABASE_URL to your https://<ref>.supabase.co Project URL.';
+      }
+      return false;
+    }
     try {
       const parsed = new URL(url);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return true;
+      }
+      urlIssue = 'SUPABASE_URL must start with https://';
+      return false;
     } catch {
+      urlIssue = 'SUPABASE_URL is not a valid URL format (expected https://<ref>.supabase.co).';
       return false;
     }
   })();
@@ -78,8 +156,8 @@ export function getSupabaseDiagnostics(): SupabaseDiagnostics {
 
   const missingVariables: string[] = [];
   if (!hasUrl) missingVariables.push('SUPABASE_URL');
-  if (!hasAnonKey) missingVariables.push('SUPABASE_ANON_KEY');
   if (!hasServiceRoleKey) missingVariables.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (!hasAnonKey) missingVariables.push('SUPABASE_ANON_KEY');
 
   const configured = hasUrl && hasServiceRoleKey;
 
@@ -95,6 +173,8 @@ export function getSupabaseDiagnostics(): SupabaseDiagnostics {
     publicBucket: getServerEnv('SUPABASE_PUBLIC_BUCKET') || 'portfolio-public',
     privateBucket: getServerEnv('SUPABASE_PRIVATE_BUCKET') || 'studio-private',
     missingVariables,
+    detectedEnvKeys,
+    urlIssue,
   };
 }
 

@@ -1827,6 +1827,17 @@
   ],
   "auditLogs": [
     {
+      "id": "audit-1795960421144-e1b06e",
+      "actor": "admin@midecoys.studio",
+      "action": "ADMIN_LOGIN_VERIFIED",
+      "table_name": "admin_sessions",
+      "record_id": "eyJ0eXAi",
+      "details": {
+        "method": "magic-link-token"
+      },
+      "created_at": "2026-11-29T13:53:41.144Z"
+    },
+    {
       "id": "audit-1795959557417-586513",
       "actor": "admin@midecoys.studio",
       "action": "UPDATE_SETTINGS",
@@ -2862,5 +2873,5 @@
       "created_at": "2026-11-02T05:12:04.780Z"
     }
   ],
-  "lastRevalidatedAt": "2026-11-29T13:39:17.417Z"
+  "lastRevalidatedAt": "2026-11-29T13:53:41.144Z"
 }
