@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'midecoys-studio-v4';
+const CACHE_VERSION = 'midecoys-studio-v5';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
 const PRECACHE_ASSETS = [
@@ -85,16 +85,37 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Public Static Assets & Photographs: Stale-While-Revalidate
+  // 3. Application JS & CSS bundles: Always Network-First so newly deployed CMS & site fixes
+  // take effect immediately on refresh instead of executing stale cached bundles.
+  if (
+    url.origin === self.location.origin &&
+    (url.pathname.endsWith('.js') || url.pathname.endsWith('.css'))
+  ) {
+    event.respondWith(
+      fetch(request, { cache: 'no-cache' })
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(STATIC_CACHE).then((cache) => cache.put(request, clone));
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached || Response.error();
+        })
+    );
+    return;
+  }
+
+  // 4. Static Image Assets & Icons: Stale-While-Revalidate
   if (
     url.origin === self.location.origin &&
     (url.pathname.startsWith('/assets/') ||
       url.pathname.endsWith('.svg') ||
       url.pathname.endsWith('.png') ||
       url.pathname.endsWith('.webp') ||
-      url.pathname.endsWith('.jpg') ||
-      url.pathname.endsWith('.css') ||
-      url.pathname.endsWith('.js'))
+      url.pathname.endsWith('.jpg'))
   ) {
     event.respondWith(
       caches.match(request).then((cachedResponse) => {

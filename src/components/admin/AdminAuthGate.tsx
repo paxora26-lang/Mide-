@@ -7,6 +7,8 @@ export interface AdminAuthGateProps {
   onVerify: (token?: string, masterKey?: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
+const attemptedUrlTokens = new Set<string>();
+
 export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   onSuccess,
   onRequestLink,
@@ -20,11 +22,12 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   const [oneTimeLink, setOneTimeLink] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Automatically verify one-time administrator access token from URL query
+  // Automatically verify one-time administrator access token from URL query (deduplicated for StrictMode)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlToken = params.get('token');
-    if (urlToken) {
+    if (urlToken && !attemptedUrlTokens.has(urlToken)) {
+      attemptedUrlTokens.add(urlToken);
       setVerifyingToken(true);
       setErrorMsg(null);
       onVerify(urlToken).then((res) => {
@@ -52,10 +55,11 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   };
 
   const handleFollowOneTimeLink = async (link: string) => {
+    if (verifyingToken) return;
     const tokenPart = link.split('token=')[1];
     if (!tokenPart) return;
     setVerifyingToken(true);
-    const res = await onVerify(tokenPart);
+    const res = await onVerify(decodeURIComponent(tokenPart));
     setVerifyingToken(false);
     if (res.ok) {
       window.history.replaceState({}, document.title, '/cmssuperadmin2026');

@@ -601,19 +601,16 @@ export class CMSDataService {
       rawPackages.length > 0 &&
       rawPackages.every((pkg) => !pkg.category);
 
-    // Ensure all packages have a category and Naira currency (₦) without ever resurrecting
-    // packages that an administrator intentionally deleted.
+    // Ensure all packages have a category and upgrade only legacy Portuguese R$ (never overwrite explicit $)
     const existingPackages = (rawPackages ?? base.packages).map((pkg) => {
       if (!pkg.category) didMigrate = true;
       const nextCurrency =
-        !pkg.currency || pkg.currency === 'R$' || pkg.currency === '$'
+        !pkg.currency || pkg.currency === 'R$'
           ? '₦'
           : pkg.currency;
       if (nextCurrency !== pkg.currency) didMigrate = true;
 
-      const nextInstallments = (pkg.installments_label || '')
-        .replace(/R\$\s?/g, '₦ ')
-        .replace(/\$\s?(?=\d)/g, '₦ ');
+      const nextInstallments = (pkg.installments_label || '').replace(/R\$\s?/g, '₦ ');
       if (nextInstallments !== pkg.installments_label) didMigrate = true;
 
       return {
@@ -854,6 +851,7 @@ export class CMSDataService {
 
     const candidates: RemoteStateCandidate[] = [];
     let tableMissing = false;
+    let tableExistsAndEmpty = false;
     let tableReadError: string | null = null;
     let revStateMissing = false;
     let revStateReadError: string | null = null;
@@ -891,6 +889,7 @@ export class CMSDataService {
           });
         } else if (!error && !data) {
           tableMissing = true;
+          tableExistsAndEmpty = true;
         } else if (error) {
           const msg = String(error.message || '').toLowerCase();
           if (
@@ -1013,6 +1012,22 @@ export class CMSDataService {
         };
         this.invalidatePublicCache();
         this.writeLocalFile(this.state);
+
+        // If public.cms_app_state was just created by migration 0004 and is still empty,
+        // backfill it immediately with the authoritative hydrated state (keeping version intact).
+        if (tableExistsAndEmpty && !tableReadError) {
+          try {
+            await sb.from('cms_app_state').upsert({
+              id: 'primary',
+              state_json: this.state,
+              version: Math.max(1, this.cloudStateVersion),
+              updated_by: 'migration-backfill',
+              updated_at: this.state.lastRevalidatedAt || new Date().toISOString(),
+            });
+          } catch {
+            // Non-fatal; next admin mutation will also upsert cms_app_state
+          }
+        }
 
         // If we hydrated from a legacy storage-only snapshot and PostgreSQL doesn't have a row yet,
         // backfill PostgreSQL cleanly so future reads are 100% ACID & clock-skew-immune.
@@ -2095,6 +2110,7 @@ export class CMSDataService {
             client: newItem.client,
             year: newItem.year,
             cover_image: newItem.cover_image,
+            gallery_images: newItem.gallery_images,
             summary: newItem.summary,
             description: newItem.description,
             deliverables: newItem.deliverables,
@@ -2156,6 +2172,7 @@ export class CMSDataService {
             client: updated.client,
             year: updated.year,
             cover_image: updated.cover_image,
+            gallery_images: updated.gallery_images,
             summary: updated.summary,
             description: updated.description,
             deliverables: updated.deliverables,
@@ -2362,6 +2379,7 @@ export class CMSDataService {
           sb.from('packages').upsert({
             id: toStableUuid('packages', newItem.id),
             name: newItem.name,
+            category: newItem.category,
             subtitle: newItem.subtitle,
             timeframe_label: newItem.timeframe_label,
             price: newItem.price,
@@ -2425,6 +2443,7 @@ export class CMSDataService {
           sb.from('packages').upsert({
             id: toStableUuid('packages', updated.id),
             name: updated.name,
+            category: updated.category,
             subtitle: updated.subtitle,
             timeframe_label: updated.timeframe_label,
             price: updated.price,
