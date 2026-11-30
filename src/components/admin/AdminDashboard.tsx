@@ -217,6 +217,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pagesSectionPage, setPagesSectionPage] = useState(1);
   const [editingSection, setEditingSection] = useState<PageSectionRecord | null>(null);
   const [sectionDraftSettings, setSectionDraftSettings] = useState<SiteSettings | null>(null);
+  const sectionBaseSettingsRef = useRef<SiteSettings | null>(null);
   const [sectionDraftEnabled, setSectionDraftEnabled] = useState<boolean>(true);
   const [sectionDraftProcess, setSectionDraftProcess] = useState<ProcessStepItem[]>([]);
   const [sectionAdvancedOpen, setSectionAdvancedOpen] = useState(false);
@@ -284,6 +285,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Settings state
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('brand');
   const [settingsDraft, setSettingsDraft] = useState<SiteSettings | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const settingsBaseRef = useRef<SiteSettings | null>(null);
   const [themeDraft, setThemeDraft] = useState(content?.theme || null);
   const prevSettingsTabActiveRef = useRef<boolean>(false);
 
@@ -291,16 +294,76 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [navDrafts, setNavDrafts] = useState<Record<string, { label: string; url: string }>>({});
   const navSaveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
+  const diffSettings = (
+    base: SiteSettings | null,
+    draft: SiteSettings
+  ): Partial<SiteSettings> => {
+    if (!base) {
+      const { updated_at: _ignored, ...rest } = draft;
+      return rest;
+    }
+    const patch: Record<string, any> = {};
+    for (const key of Object.keys(draft) as (keyof SiteSettings)[]) {
+      if (key === 'updated_at') continue;
+      if (JSON.stringify(draft[key]) !== JSON.stringify(base[key])) {
+        patch[key] = draft[key];
+      }
+    }
+    return patch as Partial<SiteSettings>;
+  };
+
   useEffect(() => {
     const isSettingsTab = activeTab === 'settings';
     if (isSettingsTab && !prevSettingsTabActiveRef.current) {
       setSettingsDraft({ ...content.settings });
+      settingsBaseRef.current = { ...content.settings };
       setThemeDraft({ ...content.theme });
-    } else if (isSettingsTab && !settingsDraft) {
-      setSettingsDraft({ ...content.settings });
+    } else if (isSettingsTab) {
+      setSettingsDraft((prev) => {
+        if (!prev) {
+          settingsBaseRef.current = { ...content.settings };
+          return { ...content.settings };
+        }
+        // Preserve any keys the admin actively modified in this draft, while keeping
+        // all unmodified keys synchronized with latest live content.settings.
+        const dirtyPatch = diffSettings(settingsBaseRef.current, prev);
+        settingsBaseRef.current = { ...content.settings };
+        return { ...content.settings, ...dirtyPatch };
+      });
     }
     prevSettingsTabActiveRef.current = isSettingsTab;
-  }, [activeTab, content.settings, content.theme, settingsDraft]);
+  }, [activeTab, content.settings, content.theme]);
+
+  const saveSettingsDraft = async (
+    subTabKeys: (keyof SiteSettings)[],
+    successMessage: string,
+    errorFallback: string
+  ) => {
+    const currentDraft = settingsDraft || content.settings;
+    if (!currentDraft || savingSettings) return;
+    setSavingSettings(true);
+    try {
+      const changed = diffSettings(settingsBaseRef.current, currentDraft);
+      const patch: Record<string, any> = { ...changed };
+      for (const key of subTabKeys) {
+        if (currentDraft[key] !== undefined) {
+          patch[key] = currentDraft[key];
+        }
+      }
+      const ok = await updateSettings(patch as Partial<SiteSettings>);
+      if (!ok) {
+        notify(getLastError() || errorFallback, 'error');
+        return;
+      }
+      settingsBaseRef.current = {
+        ...(settingsBaseRef.current || content.settings),
+        ...patch,
+      } as SiteSettings;
+      notify(successMessage);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -421,6 +484,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const openSectionEditor = (section: PageSectionRecord) => {
     setEditingSection(section);
     setSectionDraftSettings({ ...content.settings });
+    sectionBaseSettingsRef.current = { ...content.settings };
     setSectionDraftEnabled(section.enabled !== false);
     setSectionDraftProcess(
       [...(content.processSteps || [])].sort((a, b) => a.order_index - b.order_index)
@@ -469,12 +533,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!editingSection || !sectionDraftSettings) return;
     try {
       setSaveState('saving');
-      const tasks: Promise<boolean>[] = [updateSettings(sectionDraftSettings)];
-      if (
+      const changedSettings = diffSettings(sectionBaseSettingsRef.current, sectionDraftSettings);
+      const tasks: Promise<boolean>[] = [];
+      const hasSectionToggleChange =
         editingSection.section_type !== 'header' &&
         editingSection.section_type !== 'footer' &&
-        sectionDraftEnabled !== editingSection.enabled
-      ) {
+        sectionDraftEnabled !== editingSection.enabled;
+      const isProcessSection =
+        editingSection.section_type === 'process' ||
+        editingSection.section_type === 'workflow';
+
+      if (Object.keys(changedSettings).length > 0 || (!hasSectionToggleChange && !isProcessSection)) {
+        tasks.push(updateSettings(changedSettings));
+      }
+
+      if (hasSectionToggleChange) {
         tasks.push(
           upsertPageSection({
             ...editingSection,
@@ -483,10 +556,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         );
       }
 
-      if (
-        editingSection.section_type === 'process' ||
-        editingSection.section_type === 'workflow'
-      ) {
+      if (isProcessSection) {
         tasks.push(updateProcessSteps(sectionDraftProcess));
       }
 
@@ -497,6 +567,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return;
       }
 
+      sectionBaseSettingsRef.current = { ...sectionDraftSettings };
       if (publish) {
         setSaveState('saved');
         notify('Section published to live website');
@@ -1262,7 +1333,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               notify('Website data refreshed');
             }}
             onRevalidateCache={async () => {
-              await revalidateCache();
+              const ok = await revalidateCache();
+              if (!ok) {
+                notify(getLastError() || 'Could not publish changes to live website', 'error');
+                return;
+              }
               notify('All changes published to live website');
             }}
             onViewPublicSite={onViewPublicSite}
@@ -1309,7 +1384,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </span>
                         <span className="text-[11px] font-mono opacity-75">
                           {persistence?.engine === 'dual'
-                            ? 'Table + Storage Sync'
+                            ? 'PostgreSQL + Storage Sync'
+                            : persistence?.engine === 'postgres-revision-state'
+                            ? 'PostgreSQL ACID Sync'
                             : persistence?.engine === 'cms_app_state'
                             ? 'PostgreSQL cms_app_state'
                             : persistence?.engine === 'storage-snapshot'
@@ -6890,19 +6967,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <button
                         type="button"
                         data-testid="settings-brand-save-btn"
-                        disabled={activeUploads > 0}
-                        onClick={async () => {
-                          if (!settingsDraft) return;
-                          const ok = await updateSettings(settingsDraft);
-                          if (!ok) {
-                            notify(getLastError() || 'Could not save brand settings', 'error');
-                            return;
-                          }
-                          notify('Brand & contact information saved');
-                        }}
+                        disabled={activeUploads > 0 || savingSettings}
+                        onClick={() =>
+                          void saveSettingsDraft(
+                            [
+                              'brand_name',
+                              'creator_name',
+                              'tagline',
+                              'contact_email',
+                              'contact_phone',
+                              'location',
+                              'availability_status',
+                              'logo_url',
+                              'footer_logo_url',
+                              'footer_watermark_text',
+                              'favicon_url',
+                              'hero_image_url',
+                              'about_image_url',
+                              'studio_image_url',
+                              'currency_symbol',
+                              'footer_tagline',
+                            ],
+                            'Brand & contact information saved',
+                            'Could not save brand settings'
+                          )
+                        }
                         className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        {activeUploads > 0 ? 'Uploading...' : 'Save & Publish'}
+                        {activeUploads > 0
+                          ? 'Uploading...'
+                          : savingSettings
+                          ? 'Saving...'
+                          : 'Save & Publish'}
                       </button>
                     </div>
                   </div>
@@ -7076,18 +7172,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="pt-1 flex justify-end">
                       <button
                         type="button"
-                        onClick={async () => {
-                          if (!settingsDraft) return;
-                          const ok = await updateSettings(settingsDraft);
-                          if (!ok) {
-                            notify(getLastError() || 'Could not save WhatsApp & Email settings', 'error');
-                            return;
-                          }
-                          notify('WhatsApp & Email settings published');
-                        }}
-                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer"
+                        disabled={savingSettings}
+                        onClick={() =>
+                          void saveSettingsDraft(
+                            [
+                              'whatsapp_button_enabled',
+                              'contact_whatsapp',
+                              'whatsapp_number',
+                              'chat_owner_whatsapp',
+                              'contact_phone',
+                              'whatsapp_default_message',
+                              'email_capture_enabled',
+                              'email_capture_headline',
+                              'email_capture_delay_seconds',
+                              'email_capture_subtext',
+                            ],
+                            'WhatsApp & Email settings published',
+                            'Could not save WhatsApp & Email settings'
+                          )
+                        }
+                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Save & Publish
+                        {savingSettings ? 'Saving...' : 'Save & Publish'}
                       </button>
                     </div>
                   </div>
@@ -7239,18 +7345,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="flex justify-end">
                       <button
                         type="button"
-                        onClick={async () => {
-                          if (!settingsDraft) return;
-                          const ok = await updateSettings(settingsDraft);
-                          if (!ok) {
-                            notify(getLastError() || 'Could not save Header & Footer settings', 'error');
-                            return;
-                          }
-                          notify('Header & Footer settings published');
-                        }}
-                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer"
+                        disabled={savingSettings}
+                        onClick={() =>
+                          void saveSettingsDraft(
+                            [
+                              'navbar_cta_label',
+                              'footer_copyright_text',
+                              'footer_watermark_text',
+                              'footer_logo_url',
+                            ],
+                            'Header & Footer settings published',
+                            'Could not save Header & Footer settings'
+                          )
+                        }
+                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Save Header & Footer
+                        {savingSettings ? 'Saving...' : 'Save Header & Footer'}
                       </button>
                     </div>
                   </div>
@@ -7290,18 +7400,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="flex justify-end">
                       <button
                         type="button"
-                        onClick={async () => {
-                          if (!settingsDraft) return;
-                          const ok = await updateSettings(settingsDraft);
-                          if (!ok) {
-                            notify(getLastError() || 'Could not save SEO settings', 'error');
-                            return;
-                          }
-                          notify('SEO metadata published');
-                        }}
-                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer"
+                        disabled={savingSettings}
+                        onClick={() =>
+                          void saveSettingsDraft(
+                            ['seo_title', 'seo_description'],
+                            'SEO metadata published',
+                            'Could not save SEO settings'
+                          )
+                        }
+                        className="px-4 py-2 rounded-full bg-[#141519] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Save SEO Settings
+                        {savingSettings ? 'Saving...' : 'Save SEO Settings'}
                       </button>
                     </div>
                   </div>

@@ -8,6 +8,7 @@ import {
   UPLOADS_DIR,
   checkRateLimit,
   resetRateLimitsForTest,
+  selectAuthoritativeRemoteState,
   toStableUuid,
 } from './cmsService.js';
 import {
@@ -618,6 +619,127 @@ describe('CMS Backend, Edge Cache, CRM, Email Automation & WhatsApp Chat Integra
       false
     );
     assert.equal(Date.parse(reloaded.getAdminState().lastRevalidatedAt || ''), t3);
+  });
+
+  test('selectAuthoritativeRemoteState prefers PostgreSQL ACID state over future-clock legacy Storage snapshots', () => {
+    const baseState = service.getAdminState();
+    const oldSeedState = {
+      ...baseState,
+      settings: { ...baseState.settings, brand_name: 'OLD_FUTURE_CLOCK_SNAPSHOT' },
+    };
+    const livePgState = {
+      ...baseState,
+      settings: { ...baseState.settings, brand_name: 'Midecoys Live Production' },
+    };
+
+    // Simulate AI Studio sandbox future clock (2026-11-29) on a legacy unversioned Storage snapshot
+    // competing with a real-time PostgreSQL commit from earlier in 2026
+    const winner = selectAuthoritativeRemoteState([
+      {
+        engine: 'storage-snapshot',
+        version: 0,
+        serverUpdatedAtMs: Date.parse('2026-11-29T18:00:00.000Z'),
+        source: 'snapshots/cms-state-001795966878771-abc.json',
+        state: oldSeedState,
+      },
+      {
+        engine: 'postgres-revision-state',
+        version: 1,
+        serverUpdatedAtMs: Date.parse('2026-04-15T10:00:00.000Z'),
+        source: 'public.content_revisions',
+        state: livePgState,
+      },
+    ]);
+
+    assert.ok(winner);
+    assert.equal(winner?.engine, 'postgres-revision-state');
+    assert.equal(winner?.state.settings?.brand_name, 'Midecoys Live Production');
+
+    // Higher monotonic integer version MUST always win regardless of wall-clock skew
+    const newerPgState = {
+      ...baseState,
+      settings: { ...baseState.settings, brand_name: 'Midecoys Re-Edited C' },
+    };
+    const versionWinner = selectAuthoritativeRemoteState([
+      {
+        engine: 'postgres-revision-state',
+        version: 4,
+        serverUpdatedAtMs: Date.parse('2027-01-01T00:00:00.000Z'),
+        source: 'public.content_revisions',
+        state: livePgState,
+      },
+      {
+        engine: 'cms_app_state',
+        version: 5,
+        serverUpdatedAtMs: Date.parse('2026-04-15T10:05:00.000Z'),
+        source: 'public.cms_app_state',
+        state: newerPgState,
+      },
+    ]);
+    assert.equal(versionWinner?.version, 5);
+    assert.equal(versionWinner?.state.settings?.brand_name, 'Midecoys Re-Edited C');
+
+    // Falls back cleanly to Storage snapshot when PostgreSQL has no state yet
+    const storageOnly = selectAuthoritativeRemoteState([
+      {
+        engine: 'storage-snapshot',
+        version: 0,
+        serverUpdatedAtMs: Date.parse('2026-04-15T09:00:00.000Z'),
+        source: 'snapshots/cms-state-legacy.json',
+        state: oldSeedState,
+      },
+    ]);
+    assert.equal(storageOnly?.engine, 'storage-snapshot');
+    assert.equal(storageOnly?.state.settings?.brand_name, 'OLD_FUTURE_CLOCK_SNAPSHOT');
+  });
+
+  test('supports repeated A -> B -> restart -> C -> restart edits and preserves explicit $ currency', async () => {
+    // Edit A -> B (including setting explicit $ currency)
+    await service.updateSettings(
+      {
+        brand_name: 'Midecoys Visuals B',
+        hero_subtitle: 'Version B Subtitle',
+        currency_symbol: '$',
+      },
+      'admin@test.com'
+    );
+
+    const afterRestart1 = new CMSDataService(tempFile);
+    assert.equal(afterRestart1.getPublishedContent().settings.brand_name, 'Midecoys Visuals B');
+    assert.equal(afterRestart1.getPublishedContent().settings.hero_subtitle, 'Version B Subtitle');
+    assert.equal(afterRestart1.getPublishedContent().settings.currency_symbol, '$');
+
+    // Re-edit B -> C (saved content must remain editable, never immutable)
+    await afterRestart1.updateSettings(
+      {
+        brand_name: 'Midecoys Visuals C',
+        hero_subtitle: 'Version C Subtitle',
+      },
+      'admin@test.com'
+    );
+
+    const afterRestart2 = new CMSDataService(tempFile);
+    assert.equal(afterRestart2.getPublishedContent().settings.brand_name, 'Midecoys Visuals C');
+    assert.equal(afterRestart2.getPublishedContent().settings.hero_subtitle, 'Version C Subtitle');
+    assert.equal(afterRestart2.getPublishedContent().settings.currency_symbol, '$');
+  });
+
+  test('recordLoginAudit records login event without altering published CMS content or version', async () => {
+    await service.updateSettings({ brand_name: 'Midecoys Verified' }, 'admin@test.com');
+    const beforeReval = service.getAdminState().lastRevalidatedAt;
+    const beforeLogs = service.getAdminState().auditLogs.length;
+
+    await service.recordLoginAudit({
+      actor: 'admin@midecoys.studio',
+      recordId: 'sess-1234',
+      details: { method: 'magic-link-token' },
+    });
+
+    const afterState = service.getAdminState();
+    assert.equal(afterState.settings.brand_name, 'Midecoys Verified');
+    assert.equal(afterState.lastRevalidatedAt, beforeReval);
+    assert.equal(afterState.auditLogs.length, beforeLogs + 1);
+    assert.equal(afterState.auditLogs[0].action, 'ADMIN_LOGIN_VERIFIED');
   });
 });
 

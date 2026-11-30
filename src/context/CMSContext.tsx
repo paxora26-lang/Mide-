@@ -98,7 +98,12 @@ export interface PersistenceStatus {
   mode: 'supabase-live' | 'server-persistent-store';
   isServerless: boolean;
   hydratedFromCloud: boolean;
-  engine: 'dual' | 'cms_app_state' | 'storage-snapshot' | 'local-disk';
+  engine:
+    | 'dual'
+    | 'cms_app_state'
+    | 'postgres-revision-state'
+    | 'storage-snapshot'
+    | 'local-disk';
   version: number;
   lastSuccessAt: string | null;
   lastError: string | null;
@@ -225,9 +230,65 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lastVisibilitySyncRef = useRef<number>(0);
   const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateVersionRef = useRef<number>(0);
+  const lastConfirmedVersionRef = useRef<number>(0);
+  const lastConfirmedRevalidatedAtRef = useRef<number>(0);
   const lastApiErrorRef = useRef<string | null>(null);
 
   const getLastError = useCallback(() => lastApiErrorRef.current, []);
+
+  const recordServerPersistence = useCallback((data: any, allowRollback = false) => {
+    if (!data || typeof data !== 'object') return;
+    if (data.persistence) {
+      setPersistence(data.persistence);
+      const v = Number(data.persistence.version || 0);
+      if (allowRollback) {
+        lastConfirmedVersionRef.current = v;
+      } else if (v > lastConfirmedVersionRef.current) {
+        lastConfirmedVersionRef.current = v;
+      }
+    }
+    const revalMs = Date.parse(String(data.lastRevalidatedAt || '')) || 0;
+    if (revalMs > 0) {
+      if (allowRollback) {
+        lastConfirmedRevalidatedAtRef.current = revalMs;
+      } else if (revalMs > lastConfirmedRevalidatedAtRef.current) {
+        lastConfirmedRevalidatedAtRef.current = revalMs;
+      }
+    }
+  }, []);
+
+  const confirmMutationResponse = useCallback(
+    async (
+      res: Response,
+      fallbackError: string,
+      allowRollback = false
+    ): Promise<{ ok: boolean; data: any }> => {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.ok === false) {
+        lastApiErrorRef.current =
+          data?.error || lastApiErrorRef.current || `${fallbackError} (HTTP ${res.status})`;
+        return { ok: false, data };
+      }
+      lastApiErrorRef.current = null;
+      recordServerPersistence(data, allowRollback);
+      return { ok: true, data };
+    },
+    [recordServerPersistence]
+  );
+
+  const commitLocalState = useCallback(
+    (updater: (prev: CMSContentState) => CMSContentState, lastRevalidatedAt?: string) => {
+      setContent((prev) => {
+        const updated = updater(prev);
+        const next: CMSContentState = lastRevalidatedAt
+          ? { ...updated, lastRevalidatedAt }
+          : updated;
+        writeWarmPublicSnapshot(next);
+        return next;
+      });
+    },
+    []
+  );
 
   const notifyContentUpdated = useCallback(() => {
     if (typeof window === 'undefined') return;
@@ -317,56 +378,77 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return false;
   }, [authedFetch]);
 
-  const applyIncomingData = useCallback((data: any) => {
-    if (data.diagnostics) {
-      setDiagnostics(data.diagnostics);
-    }
-    if (data.persistence) {
-      setPersistence(data.persistence);
-    }
-    if (data.metrics) {
-      setMetrics(data.metrics);
-    }
-    setContent((prev) => {
-      const next: CMSContentState = {
-        ...prev,
-        ...data,
-        settings: data.settings ? { ...INITIAL_CONTENT.settings, ...data.settings } : prev.settings,
-        theme: data.theme ? { ...INITIAL_CONTENT.theme, ...data.theme } : prev.theme,
-        categories: Array.isArray(data.categories) ? data.categories : prev.categories,
-        portfolio: Array.isArray(data.portfolio) ? data.portfolio : prev.portfolio,
-        services: Array.isArray(data.services) ? data.services : prev.services,
-        packages: Array.isArray(data.packages) ? data.packages : prev.packages,
-        faqs: Array.isArray(data.faqs) ? data.faqs : prev.faqs,
-        testimonials: Array.isArray(data.testimonials) ? data.testimonials : prev.testimonials,
-        navigation: Array.isArray(data.navigation) ? data.navigation : prev.navigation,
-        processSteps: Array.isArray(data.processSteps) ? data.processSteps : prev.processSteps,
-        statistics: Array.isArray(data.statistics) ? data.statistics : prev.statistics,
-        mediaAssets: Array.isArray(data.mediaAssets) ? data.mediaAssets : prev.mediaAssets,
-        pages: Array.isArray(data.pages) ? data.pages : prev.pages,
-        pageSections: Array.isArray(data.pageSections) ? data.pageSections : prev.pageSections,
-        enquiries: Array.isArray(data.enquiries) ? data.enquiries : prev.enquiries,
-        bookings: Array.isArray(data.bookings) ? data.bookings : prev.bookings,
-        subscribers: Array.isArray(data.subscribers) ? data.subscribers : prev.subscribers,
-        emailLogs: Array.isArray(data.emailLogs) ? data.emailLogs : prev.emailLogs,
-        crmLeads: Array.isArray(data.crmLeads) ? data.crmLeads : prev.crmLeads,
-        chatConversations: Array.isArray(data.chatConversations)
-          ? data.chatConversations
-          : prev.chatConversations,
-        auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : prev.auditLogs,
-        revisions: Array.isArray(data.revisions) ? data.revisions : prev.revisions,
-      };
-      writeWarmPublicSnapshot(next);
-      return next;
-    });
-    setError(null);
-    hasLoadedRef.current = true;
-    hasWarmSnapshotRef.current = true;
-    setHydrated(true);
-  }, []);
+  const applyIncomingData = useCallback(
+    (data: any, options?: { allowRollback?: boolean }) => {
+      const allowRollback = Boolean(options?.allowRollback);
+      if (!allowRollback) {
+        const incomingVersion = Number(data?.persistence?.version || 0);
+        if (
+          incomingVersion > 0 &&
+          lastConfirmedVersionRef.current > 0 &&
+          incomingVersion < lastConfirmedVersionRef.current
+        ) {
+          return;
+        }
+        const incomingRevalMs = Date.parse(String(data?.lastRevalidatedAt || '')) || 0;
+        if (
+          incomingRevalMs > 0 &&
+          lastConfirmedRevalidatedAtRef.current > 0 &&
+          incomingRevalMs < lastConfirmedRevalidatedAtRef.current
+        ) {
+          return;
+        }
+      }
+
+      if (data.diagnostics) {
+        setDiagnostics(data.diagnostics);
+      }
+      recordServerPersistence(data, allowRollback);
+      if (data.metrics) {
+        setMetrics(data.metrics);
+      }
+      setContent((prev) => {
+        const next: CMSContentState = {
+          ...prev,
+          ...data,
+          settings: data.settings ? { ...INITIAL_CONTENT.settings, ...data.settings } : prev.settings,
+          theme: data.theme ? { ...INITIAL_CONTENT.theme, ...data.theme } : prev.theme,
+          categories: Array.isArray(data.categories) ? data.categories : prev.categories,
+          portfolio: Array.isArray(data.portfolio) ? data.portfolio : prev.portfolio,
+          services: Array.isArray(data.services) ? data.services : prev.services,
+          packages: Array.isArray(data.packages) ? data.packages : prev.packages,
+          faqs: Array.isArray(data.faqs) ? data.faqs : prev.faqs,
+          testimonials: Array.isArray(data.testimonials) ? data.testimonials : prev.testimonials,
+          navigation: Array.isArray(data.navigation) ? data.navigation : prev.navigation,
+          processSteps: Array.isArray(data.processSteps) ? data.processSteps : prev.processSteps,
+          statistics: Array.isArray(data.statistics) ? data.statistics : prev.statistics,
+          mediaAssets: Array.isArray(data.mediaAssets) ? data.mediaAssets : prev.mediaAssets,
+          pages: Array.isArray(data.pages) ? data.pages : prev.pages,
+          pageSections: Array.isArray(data.pageSections) ? data.pageSections : prev.pageSections,
+          enquiries: Array.isArray(data.enquiries) ? data.enquiries : prev.enquiries,
+          bookings: Array.isArray(data.bookings) ? data.bookings : prev.bookings,
+          subscribers: Array.isArray(data.subscribers) ? data.subscribers : prev.subscribers,
+          emailLogs: Array.isArray(data.emailLogs) ? data.emailLogs : prev.emailLogs,
+          crmLeads: Array.isArray(data.crmLeads) ? data.crmLeads : prev.crmLeads,
+          chatConversations: Array.isArray(data.chatConversations)
+            ? data.chatConversations
+            : prev.chatConversations,
+          auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : prev.auditLogs,
+          revisions: Array.isArray(data.revisions) ? data.revisions : prev.revisions,
+        };
+        writeWarmPublicSnapshot(next);
+        return next;
+      });
+      setError(null);
+      hasLoadedRef.current = true;
+      hasWarmSnapshotRef.current = true;
+      setHydrated(true);
+    },
+    [recordServerPersistence]
+  );
 
   const refreshContent = useCallback(
-    async (options?: { silent?: boolean; skipAuthCheck?: boolean }) => {
+    async (options?: { silent?: boolean; skipAuthCheck?: boolean; allowRollback?: boolean }) => {
       const fetchVersion = ++stateVersionRef.current;
       const shouldShowLoading =
         !hasLoadedRef.current && !hasWarmSnapshotRef.current && !options?.silent;
@@ -399,7 +481,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (fetchVersion < stateVersionRef.current) {
               return;
             }
-            applyIncomingData(data);
+            applyIncomingData(data, { allowRollback: options?.allowRollback });
           } else if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
             setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
             setContent((prev) => prev || INITIAL_CONTENT);
@@ -425,7 +507,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (fetchVersion < stateVersionRef.current) {
             return;
           }
-          applyIncomingData(data);
+          applyIncomingData(data, { allowRollback: options?.allowRollback });
         } else if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
           setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
           setContent((prev) => prev || INITIAL_CONTENT);
@@ -464,7 +546,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     silentSyncTimerRef.current = setTimeout(() => {
       silentSyncTimerRef.current = null;
       void refreshContent({ silent: true, skipAuthCheck: true });
-    }, 120);
+    }, 350);
   }, [notifyContentUpdated, refreshContent]);
 
   useEffect(() => {
@@ -619,13 +701,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newSettings),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save studio settings');
+      if (ok) {
         if (data?.settings) {
-          setContent((prev) => ({
-            ...prev,
-            settings: data.settings,
-          }));
+          commitLocalState((prev) => ({ ...prev, settings: data.settings }), data.lastRevalidatedAt);
         }
         scheduleSilentSync();
         return true;
@@ -643,13 +722,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(theme),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save theme settings');
+      if (ok) {
         if (data?.theme) {
-          setContent((prev) => ({
-            ...prev,
-            theme: data.theme,
-          }));
+          commitLocalState((prev) => ({ ...prev, theme: data.theme }), data.lastRevalidatedAt);
         }
         scheduleSilentSync();
         return true;
@@ -667,10 +743,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(item),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save navigation item');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => {
+          commitLocalState((prev) => {
             const exists = prev.navigation.some((n) => n.id === data.item.id);
             return {
               ...prev,
@@ -678,7 +754,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? prev.navigation.map((n) => (n.id === data.item.id ? data.item : n))
                 : [...prev.navigation, data.item],
             };
-          });
+          }, data.lastRevalidatedAt);
         }
         scheduleSilentSync();
         return true;
@@ -692,11 +768,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteNavigationItem = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/navigation/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({
-          ...prev,
-          navigation: prev.navigation.filter((n) => n.id !== id),
-        }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete navigation item');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({
+            ...prev,
+            navigation: prev.navigation.filter((n) => n.id !== id),
+          }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -713,13 +793,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(page),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save page settings');
+      if (ok) {
         if (data?.page) {
-          setContent((prev) => ({
-            ...prev,
-            pages: prev.pages.map((p) => (p.id === id ? data.page : p)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              pages: prev.pages.map((p) => (p.id === id ? data.page : p)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -737,10 +820,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(section),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save page section');
+      if (ok) {
         if (data?.section) {
-          setContent((prev) => {
+          commitLocalState((prev) => {
             const exists = prev.pageSections.some((s) => s.id === data.section.id);
             return {
               ...prev,
@@ -748,7 +831,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? prev.pageSections.map((s) => (s.id === data.section.id ? data.section : s))
                 : [...prev.pageSections, data.section],
             };
-          });
+          }, data.lastRevalidatedAt);
         }
         scheduleSilentSync();
         return true;
@@ -766,13 +849,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderedIds }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to reorder page sections');
+      if (ok) {
         if (Array.isArray(data?.sections)) {
-          setContent((prev) => ({
-            ...prev,
-            pageSections: data.sections,
-          }));
+          commitLocalState(
+            (prev) => ({ ...prev, pageSections: data.sections }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -793,18 +876,21 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(category),
       });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        if (data.category) {
-          setContent((prev) => ({
-            ...prev,
-            categories: [...prev.categories, data.category],
-          }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to create category');
+      if (ok) {
+        if (data?.category) {
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              categories: [...prev.categories, data.category],
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return { ok: true, category: data.category };
       }
-      return { ok: false, error: data.error || 'Failed to create category.' };
+      return { ok: false, error: data?.error || lastApiErrorRef.current || 'Failed to create category.' };
     } catch {
       return { ok: false, error: 'Network error while creating category.' };
     }
@@ -820,18 +906,21 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(category),
       });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        if (data.category) {
-          setContent((prev) => ({
-            ...prev,
-            categories: prev.categories.map((c) => (c.id === id ? data.category : c)),
-          }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update category');
+      if (ok) {
+        if (data?.category) {
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              categories: prev.categories.map((c) => (c.id === id ? data.category : c)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return { ok: true, category: data.category };
       }
-      return { ok: false, error: data.error || 'Failed to update category.' };
+      return { ok: false, error: data?.error || lastApiErrorRef.current || 'Failed to update category.' };
     } catch {
       return { ok: false, error: 'Network error while updating category.' };
     }
@@ -844,13 +933,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orderedIds }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to reorder categories');
+      if (ok) {
         if (Array.isArray(data?.categories)) {
-          setContent((prev) => ({
-            ...prev,
-            categories: data.categories,
-          }));
+          commitLocalState(
+            (prev) => ({ ...prev, categories: data.categories }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -874,16 +963,19 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reassignTo }),
       });
-      const data = await res.json();
-      if (res.ok && data.ok) {
-        setContent((prev) => ({
-          ...prev,
-          categories: prev.categories.filter((c) => c.id !== id),
-        }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete category');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({
+            ...prev,
+            categories: prev.categories.filter((c) => c.id !== id),
+          }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
-        return { ok: true, reassignedCount: data.reassignedCount };
+        return { ok: true, reassignedCount: data?.reassignedCount };
       }
-      return { ok: false, error: data.error || 'Failed to delete category.' };
+      return { ok: false, error: data?.error || lastApiErrorRef.current || 'Failed to delete category.' };
     } catch {
       return { ok: false, error: 'Network error while deleting category.' };
     }
@@ -896,13 +988,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(item),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to create portfolio project');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            portfolio: [...prev.portfolio, data.item],
-          }));
+          commitLocalState(
+            (prev) => ({ ...prev, portfolio: [...prev.portfolio, data.item] }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -920,13 +1012,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(item),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update portfolio project');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            portfolio: prev.portfolio.map((p) => (p.id === id ? data.item : p)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              portfolio: prev.portfolio.map((p) => (p.id === id ? data.item : p)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -940,11 +1035,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deletePortfolioItem = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/portfolio/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({
-          ...prev,
-          portfolio: prev.portfolio.filter((p) => p.id !== id),
-        }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete portfolio project');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({
+            ...prev,
+            portfolio: prev.portfolio.filter((p) => p.id !== id),
+          }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -961,13 +1060,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(service),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to create service');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            services: [...prev.services, data.item],
-          }));
+          commitLocalState(
+            (prev) => ({ ...prev, services: [...prev.services, data.item] }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -985,13 +1084,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(service),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update service');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            services: prev.services.map((s) => (s.id === id ? data.item : s)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              services: prev.services.map((s) => (s.id === id ? data.item : s)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1005,11 +1107,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteService = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/services/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({
-          ...prev,
-          services: prev.services.filter((s) => s.id !== id),
-        }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete service');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({
+            ...prev,
+            services: prev.services.filter((s) => s.id !== id),
+          }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -1026,13 +1132,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(pkg),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to create package');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            packages: [...prev.packages, data.item],
-          }));
+          commitLocalState(
+            (prev) => ({ ...prev, packages: [...prev.packages, data.item] }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1050,13 +1156,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(pkg),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update package');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            packages: prev.packages.map((p) => (p.id === id ? data.item : p)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              packages: prev.packages.map((p) => (p.id === id ? data.item : p)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1070,11 +1179,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deletePackage = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/packages/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({
-          ...prev,
-          packages: prev.packages.filter((p) => p.id !== id),
-        }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete package');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({
+            ...prev,
+            packages: prev.packages.filter((p) => p.id !== id),
+          }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -1091,10 +1204,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(faq),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to create FAQ');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({ ...prev, faqs: [...prev.faqs, data.item] }));
+          commitLocalState(
+            (prev) => ({ ...prev, faqs: [...prev.faqs, data.item] }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1112,13 +1228,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(faq),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update FAQ');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            faqs: prev.faqs.map((f) => (f.id === id ? data.item : f)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              faqs: prev.faqs.map((f) => (f.id === id ? data.item : f)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1132,8 +1251,12 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteFaq = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/faqs/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({ ...prev, faqs: prev.faqs.filter((f) => f.id !== id) }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete FAQ');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({ ...prev, faqs: prev.faqs.filter((f) => f.id !== id) }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -1150,10 +1273,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(test),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to create testimonial');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({ ...prev, testimonials: [...prev.testimonials, data.item] }));
+          commitLocalState(
+            (prev) => ({ ...prev, testimonials: [...prev.testimonials, data.item] }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1171,13 +1297,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(test),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update testimonial');
+      if (ok) {
         if (data?.item) {
-          setContent((prev) => ({
-            ...prev,
-            testimonials: prev.testimonials.map((t) => (t.id === id ? data.item : t)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              testimonials: prev.testimonials.map((t) => (t.id === id ? data.item : t)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1191,11 +1320,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteTestimonial = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/testimonials/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({
-          ...prev,
-          testimonials: prev.testimonials.filter((t) => t.id !== id),
-        }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete testimonial');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({
+            ...prev,
+            testimonials: prev.testimonials.filter((t) => t.id !== id),
+          }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -1212,10 +1345,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ steps }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save process steps');
+      if (ok) {
         if (Array.isArray(data?.processSteps)) {
-          setContent((prev) => ({ ...prev, processSteps: data.processSteps }));
+          commitLocalState(
+            (prev) => ({ ...prev, processSteps: data.processSteps }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1236,13 +1372,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update inquiry status');
+      if (ok) {
         if (data?.enquiry) {
-          setContent((prev) => ({
-            ...prev,
-            enquiries: prev.enquiries.map((e) => (e.id === id ? data.enquiry : e)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              enquiries: prev.enquiries.map((e) => (e.id === id ? data.enquiry : e)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1260,10 +1399,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(booking),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to create booking');
+      if (ok) {
         if (data?.booking) {
-          setContent((prev) => ({ ...prev, bookings: [data.booking, ...prev.bookings] }));
+          commitLocalState(
+            (prev) => ({ ...prev, bookings: [data.booking, ...prev.bookings] }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1281,13 +1423,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(booking),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update booking');
+      if (ok) {
         if (data?.booking) {
-          setContent((prev) => ({
-            ...prev,
-            bookings: prev.bookings.map((b) => (b.id === id ? data.booking : b)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              bookings: prev.bookings.map((b) => (b.id === id ? data.booking : b)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1301,8 +1446,12 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteBooking = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/bookings/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({ ...prev, bookings: prev.bookings.filter((b) => b.id !== id) }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete booking');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({ ...prev, bookings: prev.bookings.filter((b) => b.id !== id) }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -1319,11 +1468,12 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(asset),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.asset) {
-          setContent((prev) => ({ ...prev, mediaAssets: [data.asset, ...prev.mediaAssets] }));
-        }
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to upload media asset');
+      if (ok && data?.asset) {
+        commitLocalState(
+          (prev) => ({ ...prev, mediaAssets: [data.asset, ...prev.mediaAssets] }),
+          data.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return data.asset;
       }
@@ -1340,13 +1490,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(asset),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update media asset');
+      if (ok) {
         if (data?.asset) {
-          setContent((prev) => ({
-            ...prev,
-            mediaAssets: prev.mediaAssets.map((m) => (m.id === id ? data.asset : m)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              mediaAssets: prev.mediaAssets.map((m) => (m.id === id ? data.asset : m)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1360,11 +1513,15 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteMediaAsset = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/media/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({
-          ...prev,
-          mediaAssets: prev.mediaAssets.filter((m) => m.id !== id),
-        }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete media asset');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({
+            ...prev,
+            mediaAssets: prev.mediaAssets.filter((m) => m.id !== id),
+          }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -1393,10 +1550,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ statistics }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save site statistics');
+      if (ok) {
         if (Array.isArray(data?.statistics)) {
-          setContent((prev) => ({ ...prev, statistics: data.statistics }));
+          commitLocalState(
+            (prev) => ({ ...prev, statistics: data.statistics }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1414,10 +1574,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(lead),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to save CRM lead');
+      if (ok) {
         if (data?.lead) {
-          setContent((prev) => {
+          commitLocalState((prev) => {
             const exists = prev.crmLeads.some((l) => l.id === data.lead.id);
             return {
               ...prev,
@@ -1425,7 +1585,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? prev.crmLeads.map((l) => (l.id === data.lead.id ? data.lead : l))
                 : [data.lead, ...prev.crmLeads],
             };
-          });
+          }, data.lastRevalidatedAt);
         }
         scheduleSilentSync();
         return true;
@@ -1447,13 +1607,16 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status, notes }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update CRM lead status');
+      if (ok) {
         if (data?.lead) {
-          setContent((prev) => ({
-            ...prev,
-            crmLeads: prev.crmLeads.map((l) => (l.id === id ? data.lead : l)),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              crmLeads: prev.crmLeads.map((l) => (l.id === id ? data.lead : l)),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1467,8 +1630,12 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const deleteCRMLead = async (id: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/crm-leads/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setContent((prev) => ({ ...prev, crmLeads: prev.crmLeads.filter((l) => l.id !== id) }));
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to delete CRM lead');
+      if (ok) {
+        commitLocalState(
+          (prev) => ({ ...prev, crmLeads: prev.crmLeads.filter((l) => l.id !== id) }),
+          data?.lastRevalidatedAt
+        );
         scheduleSilentSync();
         return true;
       }
@@ -1481,7 +1648,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const retryEmailDelivery = async (logId: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/emails/${logId}/retry`, { method: 'POST' });
-      if (res.ok) {
+      const { ok } = await confirmMutationResponse(res, 'Failed to retry email delivery');
+      if (ok) {
         scheduleSilentSync();
         return true;
       }
@@ -1498,15 +1666,18 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: contentText }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to send chat reply');
+      if (ok) {
         if (data?.conversation) {
-          setContent((prev) => ({
-            ...prev,
-            chatConversations: prev.chatConversations.map((c) =>
-              c.id === conversationId ? data.conversation : c
-            ),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              chatConversations: prev.chatConversations.map((c) =>
+                c.id === conversationId ? data.conversation : c
+              ),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1527,15 +1698,18 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to update chat status');
+      if (ok) {
         if (data?.conversation) {
-          setContent((prev) => ({
-            ...prev,
-            chatConversations: prev.chatConversations.map((c) =>
-              c.id === conversationId ? data.conversation : c
-            ),
-          }));
+          commitLocalState(
+            (prev) => ({
+              ...prev,
+              chatConversations: prev.chatConversations.map((c) =>
+                c.id === conversationId ? data.conversation : c
+              ),
+            }),
+            data.lastRevalidatedAt
+          );
         }
         scheduleSilentSync();
         return true;
@@ -1549,10 +1723,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const rollbackRevision = async (revisionId: string): Promise<boolean> => {
     try {
       const res = await authedFetch(`/api/cms/revisions/${revisionId}/rollback`, { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
+      const { ok, data } = await confirmMutationResponse(res, 'Failed to rollback revision', true);
+      if (ok) {
         if (data?.state) {
-          setContent((prev) => ({ ...prev, ...data.state }));
+          applyIncomingData(data.state, { allowRollback: true });
         }
         scheduleSilentSync();
         return true;
@@ -1566,7 +1740,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const revalidateCache = async (): Promise<boolean> => {
     try {
       const res = await authedFetch('/api/cms/revalidate', { method: 'POST' });
-      if (res.ok) {
+      const { ok } = await confirmMutationResponse(res, 'Failed to revalidate cache');
+      if (ok) {
         notifyContentUpdated();
         await refreshContent({ silent: true, skipAuthCheck: true });
         return true;
@@ -1580,9 +1755,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const resetToDefaults = async (): Promise<boolean> => {
     try {
       const res = await authedFetch('/api/cms/reset-defaults', { method: 'POST' });
-      if (res.ok) {
+      const { ok } = await confirmMutationResponse(res, 'Failed to reset defaults', true);
+      if (ok) {
         notifyContentUpdated();
-        await refreshContent({ silent: true, skipAuthCheck: true });
+        await refreshContent({ silent: true, skipAuthCheck: true, allowRollback: true });
         return true;
       }
     } catch (e) {

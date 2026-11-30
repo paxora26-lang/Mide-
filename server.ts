@@ -241,13 +241,35 @@ const sanitizeNumericPatch = <T extends Record<string, any>>(
   return copy as T;
 };
 
+const withPersistenceMeta = <T extends Record<string, unknown>>(payload: T) => ({
+  ...payload,
+  persistence: cmsService.getPersistenceStatus(),
+  lastRevalidatedAt: cmsService.getHealthAndMetrics().cache.lastRevalidatedAt,
+});
+
 // Always hydrate latest Supabase cloud state before ANY protected CMS read or mutation
 // so cold serverless Lambda instances never mutate stale seed state and wipe cloud data.
-app.use('/api/cms', async (_req: Request, _res: Response, next: NextFunction) => {
+app.use('/api/cms', async (req: Request, res: Response, next: NextFunction) => {
+  const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+  const isReadOnlyPost = req.path.endsWith('/signed-url');
   try {
-    await cmsService.ensureFreshState(IS_SERVERLESS);
-  } catch {
-    // Non-fatal fallback to active state
+    if (isMutation && !isReadOnlyPost) {
+      await cmsService.ensureHydratedForMutation();
+    } else if (req.path === '/all') {
+      await cmsService.ensureFreshState(true);
+    } else {
+      await cmsService.ensureFreshState(IS_SERVERLESS);
+    }
+  } catch (err: any) {
+    if (isMutation && !isReadOnlyPost) {
+      return res.status(503).json({
+        ok: false,
+        error:
+          err?.message ||
+          'Could not synchronize latest Supabase data before saving. Changes were aborted to protect your database.',
+      });
+    }
+    // Non-fatal on read-only diagnostic endpoints like /api/cms/supabase-health
   }
   next();
 });
@@ -389,16 +411,11 @@ app.post(
       path: '/',
     });
 
-    const persistence = cmsService.getPersistenceStatus();
-    if (!persistence.configured || persistence.hydratedFromCloud) {
-      cmsService.recordAuditAndRevision({
-        actor: adminEmail,
-        action: 'ADMIN_LOGIN_VERIFIED',
-        tableName: 'admin_sessions',
-        recordId: sessionId.slice(0, 8),
-        details: { method: token ? 'magic-link-token' : 'master-key' },
-      });
-    }
+    await cmsService.recordLoginAudit({
+      actor: adminEmail,
+      recordId: sessionId.slice(0, 8),
+      details: { method: token ? 'magic-link-token' : 'master-key' },
+    });
 
     return res.json({
       ok: true,
@@ -509,6 +526,7 @@ app.post('/api/public/contact', asyncHandler(async (req: Request, res: Response)
     return res.status(400).json({ ok: false, errors: fieldErrors });
   }
 
+  await cmsService.ensureHydratedForMutation();
   const enquiry = await cmsService.submitPublicInquiry(parsed.data);
 
   return res.json({
@@ -552,6 +570,7 @@ app.post('/api/marketing/subscribe', asyncHandler(async (req: Request, res: Resp
     return res.status(400).json({ ok: false, errors: fieldErrors });
   }
 
+  await cmsService.ensureHydratedForMutation();
   const result = await cmsService.subscribeEmailCapture(parsed.data);
   const studioBrand =
     cmsService.getPublishedContent().settings.creator_name ||
@@ -580,6 +599,7 @@ app.get('/api/marketing/unsubscribe', asyncHandler(async (req: Request, res: Res
   if (!email) {
     return res.status(400).send('Missing email address.');
   }
+  await cmsService.ensureHydratedForMutation();
   await cmsService.unsubscribeEmail(email);
   const studioBrand =
     cmsService.getPublishedContent().settings.brand_name ||
@@ -620,6 +640,7 @@ app.post('/api/chat/start', asyncHandler(async (req: Request, res: Response) => 
     return res.status(400).json({ ok: false, errors: fieldErrors });
   }
 
+  await cmsService.ensureHydratedForMutation();
   const result = await cmsService.startChatConversation(parsed.data);
   return res.json({
     ok: true,
@@ -661,6 +682,7 @@ app.post('/api/chat/:id/messages', asyncHandler(async (req: Request, res: Respon
     return res.status(400).json({ error: 'Invalid chat message payload.' });
   }
 
+  await cmsService.ensureHydratedForMutation();
   const conv = await cmsService.sendVisitorChatMessage(
     req.params.id,
     parsed.data.visitor_token,
@@ -687,6 +709,7 @@ app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
 });
 
 app.post('/api/webhooks/whatsapp', asyncHandler(async (req: Request, res: Response) => {
+  await cmsService.ensureHydratedForMutation();
   const result = await cmsService.handleWhatsAppInboundWebhook(req.body);
   return res.json({ ok: true, ...result });
 }));
@@ -704,12 +727,13 @@ app.put('/api/cms/settings', requireAdminAuth, asyncHandler(async (req: Request,
   const parsed = SiteSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid site settings data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const settings = await cmsService.updateSettings(parsed.data, getActor(req));
-  return res.json({ ok: true, settings });
+  return res.json(withPersistenceMeta({ ok: true, settings }));
 }));
 
 // 2. Theme Settings
@@ -717,12 +741,13 @@ app.put('/api/cms/theme', requireAdminAuth, asyncHandler(async (req: Request, re
   const parsed = ThemeSettingsSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid theme settings data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const theme = await cmsService.updateTheme(parsed.data, getActor(req));
-  return res.json({ ok: true, theme });
+  return res.json(withPersistenceMeta({ ok: true, theme }));
 }));
 
 // 3. Navigation Items
@@ -730,25 +755,26 @@ app.post('/api/cms/navigation', requireAdminAuth, asyncHandler(async (req: Reque
   const parsed = NavigationItemSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid navigation item', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const item = await cmsService.upsertNavigationItem(parsed.data, getActor(req));
-  return res.json({ ok: true, item });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.delete('/api/cms/navigation/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteNavigationItem(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'Navigation item not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'Navigation item not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 3b. Portfolio Categories CRUD, Reorder & Safe Reassignment
 app.post('/api/cms/categories', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   try {
     const category = await cmsService.createCategory(req.body, getActor(req));
-    return res.json({ ok: true, category });
+    return res.json(withPersistenceMeta({ ok: true, category }));
   } catch (err: any) {
     const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
     return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to create category.' });
@@ -758,7 +784,7 @@ app.post('/api/cms/categories', requireAdminAuth, asyncHandler(async (req: Reque
 app.post('/api/cms/categories/reorder', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   try {
     const categories = await cmsService.reorderCategories(req.body.orderedIds || [], getActor(req));
-    return res.json({ ok: true, categories });
+    return res.json(withPersistenceMeta({ ok: true, categories }));
   } catch (err: any) {
     const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
     return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to reorder categories.' });
@@ -768,7 +794,7 @@ app.post('/api/cms/categories/reorder', requireAdminAuth, asyncHandler(async (re
 app.put('/api/cms/categories/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   try {
     const category = await cmsService.updateCategory(req.params.id, req.body, getActor(req));
-    return res.json({ ok: true, category });
+    return res.json(withPersistenceMeta({ ok: true, category }));
   } catch (err: any) {
     const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
     return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to update category.' });
@@ -781,7 +807,7 @@ app.delete('/api/cms/categories/:id', requireAdminAuth, asyncHandler(async (req:
       (req.query.reassignTo as string | undefined) ||
       (req.body && typeof req.body.reassignTo === 'string' ? req.body.reassignTo : undefined);
     const result = await cmsService.deleteCategory(req.params.id, reassignTo, getActor(req));
-    return res.json({ ok: true, ...result });
+    return res.json(withPersistenceMeta({ ok: true, ...result }));
   } catch (err: any) {
     const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
     return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'Failed to delete category.' });
@@ -791,7 +817,7 @@ app.delete('/api/cms/categories/:id', requireAdminAuth, asyncHandler(async (req:
 // 3c. Process Steps CRUD
 app.put('/api/cms/process-steps', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const steps = await cmsService.updateProcessSteps(req.body.steps || [], getActor(req));
-  return res.json({ ok: true, processSteps: steps });
+  return res.json(withPersistenceMeta({ ok: true, processSteps: steps }));
 }));
 
 // 4. Portfolio Projects CRUD
@@ -799,25 +825,26 @@ app.post('/api/cms/portfolio', requireAdminAuth, asyncHandler(async (req: Reques
   const parsed = PortfolioProjectSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid portfolio project data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const item = await cmsService.createPortfolioProject(parsed.data, getActor(req));
-  return res.json({ ok: true, item });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.put('/api/cms/portfolio/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['year', 'order_index']);
   const item = await cmsService.updatePortfolioProject(req.params.id, patch, getActor(req));
-  if (!item) return res.status(404).json({ error: 'Portfolio item not found' });
-  return res.json({ ok: true, item });
+  if (!item) return res.status(404).json({ ok: false, error: 'Portfolio item not found' });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.delete('/api/cms/portfolio/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deletePortfolioProject(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'Portfolio item not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'Portfolio item not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 5. Services CRUD
@@ -825,25 +852,26 @@ app.post('/api/cms/services', requireAdminAuth, asyncHandler(async (req: Request
   const parsed = ServiceSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid service data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const item = await cmsService.createService(parsed.data, getActor(req));
-  return res.json({ ok: true, item });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.put('/api/cms/services/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['starting_price', 'order_index']);
   const item = await cmsService.updateService(req.params.id, patch, getActor(req));
-  if (!item) return res.status(404).json({ error: 'Service not found' });
-  return res.json({ ok: true, item });
+  if (!item) return res.status(404).json({ ok: false, error: 'Service not found' });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.delete('/api/cms/services/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteService(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'Service not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'Service not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 6. Packages CRUD
@@ -851,25 +879,26 @@ app.post('/api/cms/packages', requireAdminAuth, asyncHandler(async (req: Request
   const parsed = PackageSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid package data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const item = await cmsService.createPackage(parsed.data, getActor(req));
-  return res.json({ ok: true, item });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.put('/api/cms/packages/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['price', 'order_index']);
   const item = await cmsService.updatePackage(req.params.id, patch, getActor(req));
-  if (!item) return res.status(404).json({ error: 'Package not found' });
-  return res.json({ ok: true, item });
+  if (!item) return res.status(404).json({ ok: false, error: 'Package not found' });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.delete('/api/cms/packages/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deletePackage(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'Package not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'Package not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 7. FAQs CRUD
@@ -877,25 +906,26 @@ app.post('/api/cms/faqs', requireAdminAuth, asyncHandler(async (req: Request, re
   const parsed = FaqSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid FAQ data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const item = await cmsService.createFaq(parsed.data, getActor(req));
-  return res.json({ ok: true, item });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.put('/api/cms/faqs/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['order_index']);
   const item = await cmsService.updateFaq(req.params.id, patch, getActor(req));
-  if (!item) return res.status(404).json({ error: 'FAQ not found' });
-  return res.json({ ok: true, item });
+  if (!item) return res.status(404).json({ ok: false, error: 'FAQ not found' });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.delete('/api/cms/faqs/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteFaq(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'FAQ not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'FAQ not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 8. Testimonials CRUD
@@ -903,33 +933,34 @@ app.post('/api/cms/testimonials', requireAdminAuth, asyncHandler(async (req: Req
   const parsed = TestimonialSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid testimonial data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const item = await cmsService.createTestimonial(parsed.data, getActor(req));
-  return res.json({ ok: true, item });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.put('/api/cms/testimonials/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const patch = sanitizeNumericPatch(req.body || {}, ['rating', 'order_index']);
   const item = await cmsService.updateTestimonial(req.params.id, patch, getActor(req));
-  if (!item) return res.status(404).json({ error: 'Testimonial not found' });
-  return res.json({ ok: true, item });
+  if (!item) return res.status(404).json({ ok: false, error: 'Testimonial not found' });
+  return res.json(withPersistenceMeta({ ok: true, item }));
 }));
 
 app.delete('/api/cms/testimonials/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteTestimonial(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'Testimonial not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'Testimonial not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 9. Inquiries Status
 app.put('/api/cms/enquiries/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const { status } = req.body;
   const enquiry = await cmsService.updateInquiryStatus(req.params.id, status, getActor(req));
-  if (!enquiry) return res.status(404).json({ error: 'Inquiry not found' });
-  return res.json({ ok: true, enquiry });
+  if (!enquiry) return res.status(404).json({ ok: false, error: 'Inquiry not found' });
+  return res.json(withPersistenceMeta({ ok: true, enquiry }));
 }));
 
 // 10. Bookings CRUD
@@ -937,24 +968,25 @@ app.post('/api/cms/bookings', requireAdminAuth, asyncHandler(async (req: Request
   const parsed = BookingSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid booking data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   const booking = await cmsService.createBooking(parsed.data, getActor(req));
-  return res.json({ ok: true, booking });
+  return res.json(withPersistenceMeta({ ok: true, booking }));
 }));
 
 app.put('/api/cms/bookings/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const booking = await cmsService.updateBooking(req.params.id, req.body, getActor(req));
-  if (!booking) return res.status(404).json({ error: 'Booking not found' });
-  return res.json({ ok: true, booking });
+  if (!booking) return res.status(404).json({ ok: false, error: 'Booking not found' });
+  return res.json(withPersistenceMeta({ ok: true, booking }));
 }));
 
 app.delete('/api/cms/bookings/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteBooking(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'Booking not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'Booking not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 11. Media Assets CRUD, Stable Private File Proxy & Signed URL
@@ -962,23 +994,24 @@ app.post('/api/cms/media', requireAdminAuth, asyncHandler(async (req: Request, r
   const parsed = MediaAssetSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
+      ok: false,
       error: formatZodError('Invalid media asset data', parsed.error.issues),
       details: parsed.error.issues,
     });
   }
   try {
     const asset = await cmsService.registerMediaAsset(parsed.data, getActor(req));
-    return res.json({ ok: true, asset });
+    return res.json(withPersistenceMeta({ ok: true, asset }));
   } catch (err: any) {
     const isPersistence = /Supabase|Cloud database/i.test(err?.message || '');
-    return res.status(isPersistence ? 503 : 400).json({ error: err?.message || 'File validation error.' });
+    return res.status(isPersistence ? 503 : 400).json({ ok: false, error: err?.message || 'File validation error.' });
   }
 }));
 
 app.get('/api/cms/media/:id/file', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const resolved = await cmsService.resolvePrivateMediaAsset(req.params.id);
   if (!resolved) {
-    return res.status(404).json({ error: 'Private media asset not found.' });
+    return res.status(404).json({ ok: false, error: 'Private media asset not found.' });
   }
   if (resolved.redirectUrl) {
     return res.redirect(302, resolved.redirectUrl);
@@ -986,85 +1019,85 @@ app.get('/api/cms/media/:id/file', requireAdminAuth, asyncHandler(async (req: Re
   if (resolved.localFilePath) {
     return res.sendFile(resolved.localFilePath);
   }
-  return res.status(404).json({ error: 'Media file unavailable.' });
+  return res.status(404).json({ ok: false, error: 'Media file unavailable.' });
 }));
 
 app.put('/api/cms/media/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const asset = await cmsService.updateMediaAsset(req.params.id, req.body, getActor(req));
-  if (!asset) return res.status(404).json({ error: 'Media asset not found' });
-  return res.json({ ok: true, asset });
+  if (!asset) return res.status(404).json({ ok: false, error: 'Media asset not found' });
+  return res.json(withPersistenceMeta({ ok: true, asset }));
 }));
 
 app.delete('/api/cms/media/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteMediaAsset(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'Media asset not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'Media asset not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 app.post('/api/cms/media/:id/signed-url', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const signed = await cmsService.generateSignedAssetUrl(req.params.id, 3600);
-  if (!signed) return res.status(404).json({ error: 'Asset not found' });
+  if (!signed) return res.status(404).json({ ok: false, error: 'Asset not found' });
   return res.json({ ok: true, ...signed });
 }));
 
 // 12. Site Statistics
 app.put('/api/cms/statistics', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const stats = await cmsService.updateStatistics(req.body.statistics || [], getActor(req));
-  return res.json({ ok: true, statistics: stats });
+  return res.json(withPersistenceMeta({ ok: true, statistics: stats }));
 }));
 
 // 12b. Pages & Page Sections (Page Builder)
 app.put('/api/cms/pages/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const page = await cmsService.updatePage(req.params.id, req.body, getActor(req));
-  if (!page) return res.status(404).json({ error: 'Page not found' });
-  return res.json({ ok: true, page });
+  if (!page) return res.status(404).json({ ok: false, error: 'Page not found' });
+  return res.json(withPersistenceMeta({ ok: true, page }));
 }));
 
 app.post('/api/cms/page-sections', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const section = await cmsService.upsertPageSection(req.body, getActor(req));
-  return res.json({ ok: true, section });
+  return res.json(withPersistenceMeta({ ok: true, section }));
 }));
 
 app.post('/api/cms/pages/:pageId/reorder-sections', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const sections = await cmsService.reorderPageSections(req.params.pageId, req.body.orderedIds || [], getActor(req));
-  return res.json({ ok: true, sections });
+  return res.json(withPersistenceMeta({ ok: true, sections }));
 }));
 
 // 13. CRM Leads Management (Admin Only)
 app.post('/api/cms/crm-leads', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const parsed = CRMLeadSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Invalid CRM lead data.', details: parsed.error.issues });
+    return res.status(400).json({ ok: false, error: 'Invalid CRM lead data.', details: parsed.error.issues });
   }
   const lead = await cmsService.upsertCRMLead(parsed.data, getActor(req));
-  return res.json({ ok: true, lead });
+  return res.json(withPersistenceMeta({ ok: true, lead }));
 }));
 
 app.put('/api/cms/crm-leads/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const { status, notes } = req.body;
   const lead = await cmsService.updateCRMLeadStatus(req.params.id, status, notes, getActor(req));
-  if (!lead) return res.status(404).json({ error: 'CRM lead not found' });
-  return res.json({ ok: true, lead });
+  if (!lead) return res.status(404).json({ ok: false, error: 'CRM lead not found' });
+  return res.json(withPersistenceMeta({ ok: true, lead }));
 }));
 
 app.delete('/api/cms/crm-leads/:id', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const ok = await cmsService.deleteCRMLead(req.params.id, getActor(req));
-  if (!ok) return res.status(404).json({ error: 'CRM lead not found' });
-  return res.json({ ok: true });
+  if (!ok) return res.status(404).json({ ok: false, error: 'CRM lead not found' });
+  return res.json(withPersistenceMeta({ ok: true }));
 }));
 
 // 14. Email Marketing & Delivery Retry (Admin Only)
 app.post('/api/cms/emails/:id/retry', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const log = await cmsService.retryEmailDelivery(req.params.id, getActor(req));
-  if (!log) return res.status(404).json({ error: 'Email delivery log not found' });
-  return res.json({ ok: true, log });
+  if (!log) return res.status(404).json({ ok: false, error: 'Email delivery log not found' });
+  return res.json(withPersistenceMeta({ ok: true, log }));
 }));
 
 // 15. Owner Live Chat Inbox & WhatsApp Bridge Replies (Admin Only)
 app.post('/api/cms/chat/:id/reply', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const { content } = req.body;
   if (!content || !String(content).trim()) {
-    return res.status(400).json({ error: 'Reply message cannot be empty.' });
+    return res.status(400).json({ ok: false, error: 'Reply message cannot be empty.' });
   }
   const conversation = await cmsService.sendOwnerChatReply(
     req.params.id,
@@ -1072,8 +1105,8 @@ app.post('/api/cms/chat/:id/reply', requireAdminAuth, asyncHandler(async (req: R
     getActor(req),
     false
   );
-  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
-  return res.json({ ok: true, conversation });
+  if (!conversation) return res.status(404).json({ ok: false, error: 'Conversation not found' });
+  return res.json(withPersistenceMeta({ ok: true, conversation }));
 }));
 
 app.put('/api/cms/chat/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
@@ -1083,15 +1116,15 @@ app.put('/api/cms/chat/:id/status', requireAdminAuth, asyncHandler(async (req: R
     status,
     getActor(req)
   );
-  if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
-  return res.json({ ok: true, conversation });
+  if (!conversation) return res.status(404).json({ ok: false, error: 'Conversation not found' });
+  return res.json(withPersistenceMeta({ ok: true, conversation }));
 }));
 
 // 16. Revisions Rollback & Cache Revalidation
 app.post('/api/cms/revisions/:id/rollback', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   const result = await cmsService.rollbackRevision(req.params.id, getActor(req));
   if (!result.ok) return res.status(400).json(result);
-  return res.json({ ok: true, entity: result.entity, state: cmsService.getAdminState() });
+  return res.json(withPersistenceMeta({ ok: true, entity: result.entity, state: cmsService.getAdminState() }));
 }));
 
 app.post('/api/cms/revalidate', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
@@ -1104,12 +1137,12 @@ app.post('/api/cms/revalidate', requireAdminAuth, asyncHandler(async (req: Reque
     summary: 'Public edge cache manually revalidated by administrator',
   });
   await cmsService.flushCloudPersistence();
-  return res.json({ ok: true, revalidatedAt: new Date().toISOString() });
+  return res.json(withPersistenceMeta({ ok: true, revalidatedAt: new Date().toISOString() }));
 }));
 
 app.post('/api/cms/reset-defaults', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
   await cmsService.resetToSeed(getActor(req));
-  return res.json({ ok: true, message: 'Content restored to factory defaults.' });
+  return res.json(withPersistenceMeta({ ok: true, message: 'Content restored to factory defaults.' }));
 }));
 
 // Global Express JSON error handler for API routes
