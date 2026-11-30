@@ -143,6 +143,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     content,
     persistence,
     loading,
+    hydrated,
     getLastError,
     checkSupabaseHealth,
     logout,
@@ -466,7 +467,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return counts;
   }, [content?.packages]);
 
-  if (loading && !content?.settings?.brand_name) {
+  if (!hydrated && loading) {
     return (
       <div className="min-h-screen bg-[#DCE9FA] flex items-center justify-center p-6">
         <div className="bg-white rounded-3xl p-8 shadow-xl flex flex-col items-center gap-3 max-w-sm w-full text-center">

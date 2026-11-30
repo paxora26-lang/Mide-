@@ -10,10 +10,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Midecoys Photography" />
     <meta name="format-detection" content="telephone=no" />
-    <title>LUMEN Studio - Photography Portfolio & CMS</title>
-    <meta name="description" content="Editorial photography portfolio and full-featured Supabase-powered CMS with secure passwordless admin access, interactive showcase galleries, service packages, and real-time content management." />
-    <meta property="og:title" content="LUMEN Studio - Photography Portfolio & CMS" />
-    <meta property="og:description" content="Editorial photography portfolio and full-featured Supabase-powered CMS with secure passwordless admin access, interactive showcase galleries, service packages, and real-time content management." />
+    <title>Midecoys Photography Studio</title>
+    <meta name="description" content="Editorial photography portfolio and studio booking platform featuring selected work galleries, tailored packages, and live Supabase-backed content." />
+    <meta property="og:title" content="Midecoys Photography Studio" />
+    <meta property="og:description" content="Editorial photography portfolio and studio booking platform featuring selected work galleries, tailored packages, and live Supabase-backed content." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
@@ -27,12 +27,21 @@
       (function () {
         try {
           if (!/^\/cmssuperadmin2026(?:\/|$)/i.test(window.location.pathname || '/')) {
-            window.__MIDECOYS_CONTENT_PROMISE__ = fetch('/api/public/content?_ts=' + Date.now(), {
-              cache: 'no-store',
-              headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
-            })
+            var fetchLive = function () {
+              return fetch('/api/public/content?_ts=' + Date.now(), {
+                cache: 'no-store',
+                headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+              });
+            };
+            window.__MIDECOYS_CONTENT_PROMISE__ = fetchLive()
               .then(function (r) {
-                return r.ok ? r.json() : null;
+                if (r.ok) return r.json();
+                if (r.status === 503) {
+                  return new Promise(function (resolve) { setTimeout(resolve, 800); })
+                    .then(fetchLive)
+                    .then(function (r2) { return r2.ok ? r2.json() : null; });
+                }
+                return null;
               })
               .catch(function () {
                 return null;

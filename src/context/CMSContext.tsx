@@ -207,25 +207,24 @@ interface CMSContextType {
 const CMSContext = createContext<CMSContextType | undefined>(undefined);
 
 export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initialWarmSnapshotRef = useRef<CMSContentState | null | undefined>(undefined);
-  if (initialWarmSnapshotRef.current === undefined) {
-    initialWarmSnapshotRef.current = readWarmPublicSnapshot();
+  // Keep cached localStorage snapshot strictly as an OFFLINE fallback when the live
+  // Supabase API cannot be reached. NEVER paint stale localStorage content on first load
+  // before the live Supabase response arrives (otherwise returning devices flash old text/photos).
+  const offlineFallbackSnapshotRef = useRef<CMSContentState | null | undefined>(undefined);
+  if (offlineFallbackSnapshotRef.current === undefined) {
+    offlineFallbackSnapshotRef.current = readWarmPublicSnapshot();
   }
-  const hasWarmSnapshot = Boolean(initialWarmSnapshotRef.current);
 
-  const [content, setContent] = useState<CMSContentState>(
-    () => initialWarmSnapshotRef.current || INITIAL_CONTENT
-  );
+  const [content, setContent] = useState<CMSContentState>(() => INITIAL_CONTENT);
   const [diagnostics, setDiagnostics] = useState<SupabaseDiagnostics | null>(null);
   const [persistence, setPersistence] = useState<PersistenceStatus | null>(null);
   const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
-  const [loading, setLoading] = useState<boolean>(() => !hasWarmSnapshot);
-  const [hydrated, setHydrated] = useState<boolean>(() => hasWarmSnapshot);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [hydrated, setHydrated] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [adminUser, setAdminUser] = useState<{ email: string; role: string } | null>(null);
   const hasLoadedRef = useRef<boolean>(false);
-  const hasWarmSnapshotRef = useRef<boolean>(hasWarmSnapshot);
   const isAuthenticatedRef = useRef<boolean>(false);
   const lastVisibilitySyncRef = useRef<number>(0);
   const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -233,6 +232,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const lastConfirmedVersionRef = useRef<number>(0);
   const lastConfirmedRevalidatedAtRef = useRef<number>(0);
   const lastApiErrorRef = useRef<string | null>(null);
+  const initialPrefetchConsumedRef = useRef<boolean>(false);
 
   const getLastError = useCallback(() => lastApiErrorRef.current, []);
 
@@ -441,7 +441,6 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setError(null);
       hasLoadedRef.current = true;
-      hasWarmSnapshotRef.current = true;
       setHydrated(true);
     },
     [recordServerPersistence]
@@ -450,28 +449,54 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshContent = useCallback(
     async (options?: { silent?: boolean; skipAuthCheck?: boolean; allowRollback?: boolean }) => {
       const fetchVersion = ++stateVersionRef.current;
-      const shouldShowLoading =
-        !hasLoadedRef.current && !hasWarmSnapshotRef.current && !options?.silent;
+      const shouldShowLoading = !hasLoadedRef.current && !options?.silent;
       if (shouldShowLoading) {
         setLoading(true);
       }
+      const applyOfflineFallback = (message: string) => {
+        if (!hasLoadedRef.current) {
+          setError(message);
+          if (offlineFallbackSnapshotRef.current) {
+            setContent(offlineFallbackSnapshotRef.current);
+          }
+          setHydrated(true);
+        }
+      };
+
       try {
         const onAdminRoute = isAdminLocation();
         const shouldUseAdminFlow = onAdminRoute || isAuthenticatedRef.current;
 
         if (!shouldUseAdminFlow) {
           // Public route: NEVER block content behind /api/auth/me waterfall.
-          // Consume the early <head> prefetch promise on initial load if available.
+          // Reuse the early <head> prefetch promise cleanly (including across StrictMode remounts).
           let data: any = null;
-          if (typeof window !== 'undefined' && window.__MIDECOYS_CONTENT_PROMISE__) {
-            const prefetchedPromise = window.__MIDECOYS_CONTENT_PROMISE__;
-            window.__MIDECOYS_CONTENT_PROMISE__ = null;
-            data = await prefetchedPromise;
+          if (
+            !initialPrefetchConsumedRef.current &&
+            typeof window !== 'undefined' &&
+            window.__MIDECOYS_CONTENT_PROMISE__
+          ) {
+            try {
+              data = await window.__MIDECOYS_CONTENT_PROMISE__;
+            } catch {
+              data = null;
+            }
+            if (data) {
+              initialPrefetchConsumedRef.current = true;
+              window.__MIDECOYS_CONTENT_PROMISE__ = null;
+            }
           }
           if (!data) {
-            const res = await authedFetch(`/api/public/content?_ts=${Date.now()}`, {
+            let res = await authedFetch(`/api/public/content?_ts=${Date.now()}`, {
               cache: 'no-store',
             });
+            // If cold serverless instance is still finishing initial Supabase sync (503), retry once
+            if (res.status === 503) {
+              await new Promise((r) => setTimeout(r, 900));
+              res = await authedFetch(`/api/public/content?_ts=${Date.now()}`, {
+                cache: 'no-store',
+              });
+            }
             if (res.ok) {
               data = await res.json();
             }
@@ -482,10 +507,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               return;
             }
             applyIncomingData(data, { allowRollback: options?.allowRollback });
-          } else if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
-            setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
-            setContent((prev) => prev || INITIAL_CONTENT);
-            setHydrated(true);
+          } else {
+            applyOfflineFallback(
+              'Unable to load latest live studio content. Please tap Retry to reconnect.'
+            );
           }
 
           // If an admin session token exists locally, verify auth in background without delaying paint
@@ -501,25 +526,27 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const isAuth = options?.skipAuthCheck ? isAuthenticatedRef.current : await checkAuth();
         const baseEndpoint = isAuth ? '/api/cms/all' : '/api/public/content';
         const endpoint = `${baseEndpoint}?_ts=${Date.now()}`;
-        const res = await authedFetch(endpoint, { cache: 'no-store' });
+        let res = await authedFetch(endpoint, { cache: 'no-store' });
+        if (res.status === 503) {
+          await new Promise((r) => setTimeout(r, 900));
+          res = await authedFetch(`${baseEndpoint}?_ts=${Date.now()}`, { cache: 'no-store' });
+        }
         if (res.ok) {
           const data = await res.json();
           if (fetchVersion < stateVersionRef.current) {
             return;
           }
           applyIncomingData(data, { allowRollback: options?.allowRollback });
-        } else if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
-          setError('Unable to sync latest studio content. Showing saved portfolio snapshot.');
-          setContent((prev) => prev || INITIAL_CONTENT);
-          setHydrated(true);
+        } else {
+          applyOfflineFallback(
+            'Unable to sync latest studio content. Please tap Retry to reconnect.'
+          );
         }
       } catch (err) {
         console.warn('Network issue fetching content, using active fallback state:', err);
-        if (!hasLoadedRef.current && !hasWarmSnapshotRef.current) {
-          setError('Connection issue while syncing studio data. Showing saved portfolio snapshot.');
-          setContent((prev) => prev || INITIAL_CONTENT);
-          setHydrated(true);
-        }
+        applyOfflineFallback(
+          'Connection issue while syncing studio data. Please tap Retry to reconnect.'
+        );
       } finally {
         if (shouldShowLoading) {
           setLoading(false);

@@ -470,6 +470,23 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
 
 const servePublicContent = asyncHandler(async (req: Request, res: Response) => {
   await cmsService.ensureFreshState(IS_SERVERLESS);
+  let status = cmsService.getPersistenceStatus();
+  if (status.configured && !status.hydratedFromCloud) {
+    await cmsService.ensureFreshState(true);
+    status = cmsService.getPersistenceStatus();
+  }
+
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+
+  if (status.configured && !status.hydratedFromCloud) {
+    return res.status(503).json({
+      ok: false,
+      error: status.lastError || 'Live studio content is syncing from Supabase. Please retry.',
+    });
+  }
+
   const ifNoneMatch = req.headers['if-none-match'];
   const cached = cmsService.getCachedPublishedPayload(
     typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined
@@ -477,9 +494,6 @@ const servePublicContent = asyncHandler(async (req: Request, res: Response) => {
 
   res.setHeader('ETag', cached.etag);
   res.setHeader('X-Cache-Status', cached.cacheStatus);
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  res.setHeader('Expires', '0');
 
   if (cached.notModified) {
     return res.status(304).end();
