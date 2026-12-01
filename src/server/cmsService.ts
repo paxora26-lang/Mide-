@@ -69,6 +69,13 @@ export function checkRateLimit(
   windowMs: number = 60_000
 ): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
   const now = Date.now();
+  if (rateLimitMap.size > 1000) {
+    for (const [key, bucket] of rateLimitMap.entries()) {
+      if (now > bucket.resetAt) {
+        rateLimitMap.delete(key);
+      }
+    }
+  }
   const existing = rateLimitMap.get(ipOrKey);
 
   if (!existing || now > existing.resetAt) {
@@ -3777,7 +3784,11 @@ export class CMSDataService {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            from: process.env.EMAIL_FROM || 'Davi Arraes Studio <oi@daviarraes.com.br>',
+            from:
+              process.env.EMAIL_FROM ||
+              `${this.state.settings.brand_name || 'Midecoys Photography Studio'} <${
+                this.state.settings.contact_email || 'studio@midecoys.com'
+              }>`,
             to: [subscriber.email],
             subject: subjectTemplate,
             text: `${personalizedBody}\n\nUnsubscribe any time: /api/marketing/unsubscribe?email=${encodeURIComponent(
@@ -3981,12 +3992,11 @@ export class CMSDataService {
       created_at: now,
     };
 
+    const studioName =
+      this.state.settings.brand_name || this.state.settings.creator_name || 'Midecoys Studio';
     const autoReplyContent =
       this.state.settings.chat_offline_message ||
-      'We received your message! Davi has been notified on WhatsApp and will reply right here in this chat window shortly.';
-
-    const studioName =
-      this.state.settings.brand_name || this.state.settings.creator_name || 'Studio';
+      `We received your message! ${studioName} has been notified on WhatsApp and will reply right here in this chat window shortly.`;
     const systemMessage: ChatMessage = {
       id: `cmsg-${Date.now()}-2`,
       conversation_id: convId,

@@ -3,7 +3,7 @@ import { CheckCircle2, Mail, ShieldCheck } from 'lucide-react';
 import { useCMS } from '../../context/CMSContext';
 import { PhotographyInterest } from '../../types/database';
 import { setGlobalSelectedPackage } from './ChatWidget';
-import { normalizeNairaSymbol, shouldShowEntryPopup } from '../../utils/logic';
+import { normalizeNairaSymbol, resolveDisplayCreatorName, shouldShowEntryPopup } from '../../utils/logic';
 import { Modal } from '../ui/Modal';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
@@ -191,7 +191,7 @@ export const EmailCaptureModal: React.FC<EmailCaptureModalProps> = ({
     if (res.ok) {
       setSubmittedMessage(
         res.message ||
-          `Welcome to ${settings.creator_name || settings.brand_name || 'our studio'}! Your photography guide and package brochure have been sent to your inbox.`
+          `Welcome to ${resolveDisplayCreatorName(settings)}! Your photography guide and package brochure have been sent to your inbox.`
       );
       try {
         localStorage.setItem(STORAGE_KEY_SUBSCRIBED, email);
@@ -254,8 +254,10 @@ export const EmailCaptureModal: React.FC<EmailCaptureModalProps> = ({
             ) : (
               <>
                 Tell us what kind of session you are planning with{' '}
-                <span className="text-[#F6F7F3] font-medium">{settings.creator_name}</span> and
-                receive an instant welcome email with lighting lookbooks, turnaround timelines,
+                <span className="text-[#F6F7F3] font-medium">
+                  {resolveDisplayCreatorName(settings)}
+                </span>{' '}
+                and receive an instant welcome email with lighting lookbooks, turnaround timelines,
                 and package rates.
               </>
             )}

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'midecoys-studio-v5';
+const CACHE_VERSION = 'midecoys-studio-v7';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 
 const PRECACHE_ASSETS = [
@@ -8,14 +8,14 @@ const PRECACHE_ASSETS = [
   '/apple-touch-icon.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
-  '/assets/studio/hero-portrait.svg',
-  '/assets/studio/studio-bw.svg',
+  '/assets/studio/photographer-portrait.svg',
+  '/assets/studio/photographer-bw-studio.svg',
   '/assets/studio/case-marete.svg',
   '/assets/studio/case-grao-miudo.svg',
   '/assets/studio/case-oiticica.svg',
-  '/assets/studio/case-pe-de-serra.svg',
-  '/assets/studio/case-atelier-norte.svg',
-  '/assets/studio/case-casa-caju.svg',
+  '/assets/studio/case-pedeserra.svg',
+  '/assets/studio/case-juazeiro.svg',
+  '/assets/studio/case-casamento.svg',
 ];
 
 // Never intercept or cache ANY API requests, admin routes, or live CMS data

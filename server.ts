@@ -5,7 +5,13 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { isTokenValid } from './src/utils/logic.js';
+import {
+  isTokenValid,
+  isSafeRedirectUrl,
+  normalizeRoutePath,
+  resolvePageSeoTitle,
+  serializeInlineBootstrapJson,
+} from './src/utils/logic.js';
 import { cmsService, checkRateLimit, UPLOADS_DIR } from './src/server/cmsService.js';
 import {
   PublicInquirySchema,
@@ -31,6 +37,8 @@ const __dirname =
     : process.cwd();
 
 const app = express();
+app.set('trust proxy', 1);
+app.set('etag', false);
 const PORT = process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const ADMIN_MASTER_KEY = process.env.ADMIN_MASTER_KEY || 'lumen-superadmin-2026';
@@ -132,6 +140,50 @@ interface SessionMeta {
 const activeSessions = new Map<string, SessionMeta>();
 const revokedSessions = new Set<string>();
 
+const MAX_TRACKED_AUTH_ENTRIES = 2000;
+
+function pruneAuthCaches() {
+  const now = Date.now();
+  for (const [k, meta] of activeTokens.entries()) {
+    if (meta.used || now > meta.expires_at) {
+      activeTokens.delete(k);
+    }
+  }
+  for (const [k, meta] of activeSessions.entries()) {
+    if (now > meta.expiresAt) {
+      activeSessions.delete(k);
+    }
+  }
+  if (usedMagicTokens.size > MAX_TRACKED_AUTH_ENTRIES) {
+    const excess = usedMagicTokens.size - Math.floor(MAX_TRACKED_AUTH_ENTRIES / 2);
+    let removed = 0;
+    for (const key of usedMagicTokens) {
+      usedMagicTokens.delete(key);
+      if (++removed >= excess) break;
+    }
+  }
+  if (revokedSessions.size > MAX_TRACKED_AUTH_ENTRIES) {
+    const excess = revokedSessions.size - Math.floor(MAX_TRACKED_AUTH_ENTRIES / 2);
+    let removed = 0;
+    for (const key of revokedSessions) {
+      revokedSessions.delete(key);
+      if (++removed >= excess) break;
+    }
+  }
+}
+
+function getAdminCookieOptions(req: Request, maxAge?: number) {
+  const isSecureReq =
+    IS_PROD || req.secure || req.headers['x-forwarded-proto'] === 'https';
+  return {
+    httpOnly: true,
+    secure: isSecureReq,
+    sameSite: (isSecureReq ? 'none' : 'lax') as 'none' | 'lax',
+    path: '/',
+    ...(maxAge !== undefined ? { maxAge } : {}),
+  };
+}
+
 const resolveAdminSession = (sessionId: string): SessionMeta | null => {
   if (revokedSessions.has(sessionId)) return null;
   const inMemory = activeSessions.get(sessionId);
@@ -171,14 +223,19 @@ const requireAdminAuth = (req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
 
-  // CSRF defense for state-changing admin mutations
+  // CSRF defense for state-changing admin mutations (proxy-aware for Netlify / Cloud Run)
   if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
     const origin = req.headers.origin;
-    const host = req.headers.host;
-    if (origin && host) {
+    const allowedHosts = new Set(
+      [req.headers.host, req.headers['x-forwarded-host']]
+        .flatMap((v) => (typeof v === 'string' ? v.split(',') : []))
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    if (origin && allowedHosts.size > 0) {
       try {
-        const originHost = new URL(origin).host;
-        if (originHost !== host) {
+        const originHost = new URL(origin).host.toLowerCase();
+        if (!allowedHosts.has(originHost)) {
           // Allow cross-origin inside preview iframe if token header is supplied
           const hasBearer = Boolean(req.headers.authorization || req.headers['x-admin-token']);
           if (!hasBearer) {
@@ -200,7 +257,7 @@ const requireAdminAuth = (req: Request, res: Response, next: NextFunction) => {
   if (!session) {
     if (req.cookies?.admin_session) {
       activeSessions.delete(sessionId);
-      res.clearCookie('admin_session');
+      res.clearCookie('admin_session', getAdminCookieOptions(req));
     }
     return res.status(401).json({ error: 'Session expired. Please request a new one-time access link.' });
   }
@@ -310,8 +367,9 @@ app.get(
 // ------------------------------------------------------------------
 
 app.post('/api/auth/request-link', (req: Request, res: Response) => {
-  const { email } = req.body;
-  const adminEmail = email || 'admin@midecoys.studio';
+  pruneAuthCaches();
+  const { email } = req.body || {};
+  const adminEmail = typeof email === 'string' && email.trim() ? email.trim() : 'admin@midecoys.studio';
 
   const expires_at = Date.now() + 15 * 60 * 1000; // 15 minutes expiry
   const token = signPayload({
@@ -341,7 +399,8 @@ app.post('/api/auth/request-link', (req: Request, res: Response) => {
 app.post(
   '/api/auth/verify',
   asyncHandler(async (req: Request, res: Response) => {
-    const { token, masterKey } = req.body;
+    pruneAuthCaches();
+    const { token, masterKey } = req.body || {};
     let adminEmail = 'admin@midecoys.studio';
     let authorized = false;
 
@@ -402,14 +461,7 @@ app.post(
       adminEmail,
     });
 
-    const isSecureReq = IS_PROD || req.secure || req.headers['x-forwarded-proto'] === 'https';
-    res.cookie('admin_session', sessionId, {
-      httpOnly: true,
-      secure: isSecureReq,
-      sameSite: isSecureReq ? 'none' : 'lax',
-      maxAge: sessionDuration,
-      path: '/',
-    });
+    res.cookie('admin_session', sessionId, getAdminCookieOptions(req, sessionDuration));
 
     await cmsService.recordLoginAudit({
       actor: adminEmail,
@@ -439,7 +491,7 @@ app.get('/api/auth/me', (req: Request, res: Response) => {
   if (!session) {
     if (req.cookies?.admin_session) {
       activeSessions.delete(sessionId);
-      res.clearCookie('admin_session');
+      res.clearCookie('admin_session', getAdminCookieOptions(req));
     }
     return res.json({ authenticated: false });
   }
@@ -460,7 +512,7 @@ app.post('/api/auth/logout', (req: Request, res: Response) => {
     activeSessions.delete(sessionId);
     revokedSessions.add(sessionId);
   }
-  res.clearCookie('admin_session');
+  res.clearCookie('admin_session', getAdminCookieOptions(req));
   return res.json({ ok: true });
 });
 
@@ -487,20 +539,14 @@ const servePublicContent = asyncHandler(async (req: Request, res: Response) => {
     });
   }
 
-  const ifNoneMatch = req.headers['if-none-match'];
-  const cached = cmsService.getCachedPublishedPayload(
-    typeof ifNoneMatch === 'string' ? ifNoneMatch : undefined
-  );
+  // Never emit HTTP 304 Not Modified on a Cache-Control: no-store JSON endpoint
+  // so browsers and proxies always receive a fresh, parseable 200 JSON payload.
+  const cached = cmsService.getCachedPublishedPayload(undefined);
 
-  res.setHeader('ETag', cached.etag);
+  res.setHeader('X-Content-ETag', cached.etag);
   res.setHeader('X-Cache-Status', cached.cacheStatus);
-
-  if (cached.notModified) {
-    return res.status(304).end();
-  }
-
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  return res.send(cached.jsonString);
+  return res.status(200).send(cached.jsonString);
 });
 
 app.get('/api/public/content', servePublicContent);
@@ -971,7 +1017,10 @@ app.delete('/api/cms/testimonials/:id', requireAdminAuth, asyncHandler(async (re
 
 // 9. Inquiries Status
 app.put('/api/cms/enquiries/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
-  const { status } = req.body;
+  const { status } = req.body || {};
+  if (!['new', 'contacted', 'booked', 'archived'].includes(status)) {
+    return res.status(400).json({ ok: false, error: 'Invalid inquiry status value.' });
+  }
   const enquiry = await cmsService.updateInquiryStatus(req.params.id, status, getActor(req));
   if (!enquiry) return res.status(404).json({ ok: false, error: 'Inquiry not found' });
   return res.json(withPersistenceMeta({ ok: true, enquiry }));
@@ -1028,6 +1077,9 @@ app.get('/api/cms/media/:id/file', requireAdminAuth, asyncHandler(async (req: Re
     return res.status(404).json({ ok: false, error: 'Private media asset not found.' });
   }
   if (resolved.redirectUrl) {
+    if (!isSafeRedirectUrl(resolved.redirectUrl)) {
+      return res.status(400).json({ ok: false, error: 'Unsafe media redirect URL blocked.' });
+    }
     return res.redirect(302, resolved.redirectUrl);
   }
   if (resolved.localFilePath) {
@@ -1088,7 +1140,10 @@ app.post('/api/cms/crm-leads', requireAdminAuth, asyncHandler(async (req: Reques
 }));
 
 app.put('/api/cms/crm-leads/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
-  const { status, notes } = req.body;
+  const { status, notes } = req.body || {};
+  if (!['new', 'contacted', 'qualified', 'proposal_sent', 'booked', 'lost'].includes(status)) {
+    return res.status(400).json({ ok: false, error: 'Invalid CRM lead status value.' });
+  }
   const lead = await cmsService.updateCRMLeadStatus(req.params.id, status, notes, getActor(req));
   if (!lead) return res.status(404).json({ ok: false, error: 'CRM lead not found' });
   return res.json(withPersistenceMeta({ ok: true, lead }));
@@ -1109,7 +1164,7 @@ app.post('/api/cms/emails/:id/retry', requireAdminAuth, asyncHandler(async (req:
 
 // 15. Owner Live Chat Inbox & WhatsApp Bridge Replies (Admin Only)
 app.post('/api/cms/chat/:id/reply', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
-  const { content } = req.body;
+  const { content } = req.body || {};
   if (!content || !String(content).trim()) {
     return res.status(400).json({ ok: false, error: 'Reply message cannot be empty.' });
   }
@@ -1124,7 +1179,10 @@ app.post('/api/cms/chat/:id/reply', requireAdminAuth, asyncHandler(async (req: R
 }));
 
 app.put('/api/cms/chat/:id/status', requireAdminAuth, asyncHandler(async (req: Request, res: Response) => {
-  const { status } = req.body;
+  const { status } = req.body || {};
+  if (!['open', 'resolved', 'archived'].includes(status)) {
+    return res.status(400).json({ ok: false, error: 'Invalid chat conversation status value.' });
+  }
   const conversation = await cmsService.updateChatConversationStatus(
     req.params.id,
     status,
@@ -1159,6 +1217,14 @@ app.post('/api/cms/reset-defaults', requireAdminAuth, asyncHandler(async (req: R
   return res.json(withPersistenceMeta({ ok: true, message: 'Content restored to factory defaults.' }));
 }));
 
+// Catch-all JSON 404 for unknown /api/* endpoints so they never fall through to SPA index.html
+app.all('/api/*', (req: Request, res: Response) => {
+  return res.status(404).json({
+    ok: false,
+    error: `API endpoint not found: ${req.method} ${req.path}`,
+  });
+});
+
 // Global Express JSON error handler for API routes
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   if (req.path.startsWith('/api/')) {
@@ -1183,31 +1249,130 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
 // SERVER INITIALIZATION & VITE MIDDLEWARE INTEGRATION
 // ------------------------------------------------------------------
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+async function injectLiveBootstrapHtml(html: string, reqPath: string): Promise<string> {
+  if (/^\/cmssuperadmin2026(?:\/|$)/i.test(reqPath || '/')) {
+    return html;
+  }
+  try {
+    await cmsService.ensureFreshState(IS_SERVERLESS);
+    let status = cmsService.getPersistenceStatus();
+    if (status.configured && !status.hydratedFromCloud) {
+      await cmsService.ensureFreshState(true);
+      status = cmsService.getPersistenceStatus();
+    }
+    if (status.configured && !status.hydratedFromCloud) {
+      // Never inline unhydrated factory defaults when Supabase is configured
+      return html;
+    }
+
+    const published = cmsService.getPublishedContent();
+    const normalizedPath = normalizeRoutePath(reqPath || '/');
+    const matchedPage = (published.pages || []).find(
+      (p) => normalizeRoutePath(p.slug) === normalizedPath
+    );
+    const brandName = published.settings?.brand_name || 'Midecoys Photography';
+    const isHome = normalizedPath === '/';
+    const rawTitle = isHome
+      ? published.settings?.seo_title || matchedPage?.seo_title || brandName
+      : matchedPage?.seo_title || published.settings?.seo_title || brandName;
+    const resolvedTitle = resolvePageSeoTitle(rawTitle, brandName, brandName);
+    const resolvedDesc = (
+      (isHome
+        ? published.settings?.seo_description || matchedPage?.seo_description
+        : matchedPage?.seo_description || published.settings?.seo_description) || ''
+    ).trim();
+
+    let output = html;
+    if (resolvedTitle) {
+      const safeTitle = escapeHtmlAttr(resolvedTitle);
+      output = output.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+      output = output.replace(
+        /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:title" content="${safeTitle}" />`
+      );
+    }
+    if (resolvedDesc) {
+      const safeDesc = escapeHtmlAttr(resolvedDesc);
+      output = output.replace(
+        /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta name="description" content="${safeDesc}" />`
+      );
+      output = output.replace(
+        /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+        `<meta property="og:description" content="${safeDesc}" />`
+      );
+    }
+
+    const bootstrapScript = `<script>window.__MIDECOYS_INITIAL_DATA__=${serializeInlineBootstrapJson(
+      published
+    )};</script>`;
+    if (/<\/title>/i.test(output)) {
+      return output.replace(/<\/title>/i, `</title>\n    ${bootstrapScript}`);
+    }
+    return output.replace('</head>', `    ${bootstrapScript}\n  </head>`);
+  } catch {
+    return html;
+  }
+}
+
 async function startServer() {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    app.get('*', async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const templatePath = path.resolve(__dirname, 'index.html');
+        const rawHtml = fs.readFileSync(templatePath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const hydratedHtml = await injectLiveBootstrapHtml(transformed, req.path);
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+        return res.status(200).type('text/html; charset=utf-8').send(hydratedHtml);
+      } catch (err) {
+        return next(err);
+      }
+    });
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
       app.use(
         express.static(distPath, {
+          index: false,
           maxAge: '7d',
           etag: true,
         })
       );
-      app.get('*', (_req: Request, res: Response) => {
-        res.sendFile(path.resolve(distPath, 'index.html'));
+      app.get('*', async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const rawHtml = fs.readFileSync(path.resolve(distPath, 'index.html'), 'utf-8');
+          const hydratedHtml = await injectLiveBootstrapHtml(rawHtml, req.path);
+          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+          return res.status(200).type('text/html; charset=utf-8').send(hydratedHtml);
+        } catch (err) {
+          return next(err);
+        }
       });
     }
   }
 
   app.listen(PORT, () => {
-    console.log(`> Davi Arraes Photography Portfolio & Supabase CMS server running on port ${PORT}`);
+    console.log(`> Midecoys Photography Studio & Supabase CMS server running on port ${PORT}`);
   });
 }
 

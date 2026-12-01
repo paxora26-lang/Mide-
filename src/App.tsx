@@ -39,6 +39,8 @@ import { OfflineIndicator } from './components/pwa/OfflineIndicator';
 import {
   selectPublishedContent,
   resolveAppRoute,
+  normalizeRoutePath,
+  resolvePageSeoTitle,
   resolveBrandVisuals,
   resolveStudioWhatsAppDisplay,
 } from './utils/logic';
@@ -57,8 +59,8 @@ function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content
 function AppContent() {
   const {
     content,
-    loading,
     hydrated,
+    loadFailed,
     error: cmsError,
     refreshContent,
     isAuthenticated,
@@ -74,7 +76,7 @@ function AppContent() {
   }, [cmsError]);
 
   const [currentPath, setCurrentPath] = useState<string>(() => {
-    return window.location.pathname || '/';
+    return normalizeRoutePath(window.location.pathname || '/');
   });
 
   const [activeProject, setActiveProject] = useState<PortfolioItem | null>(null);
@@ -111,21 +113,62 @@ function AppContent() {
     }
   }, [brandVisuals.faviconUrl]);
 
-  const navigate = (path: string) => {
-    window.history.pushState({}, '', path);
-    setCurrentPath(path);
+  const navigate = (rawPath: string) => {
+    const trimmed = (rawPath || '/').trim();
+    if (!trimmed) return;
+
+    // Safely handle external URLs without crashing window.history.pushState
+    if (/^https?:\/\//i.test(trimmed)) {
+      const a = document.createElement('a');
+      a.href = trimmed;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return;
+    }
+    if (/^(mailto|tel):/i.test(trimmed)) {
+      window.location.href = trimmed;
+      return;
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+      // Block unsafe schemes such as javascript: or data:
+      return;
+    }
+
+    // Handle hash anchors like '/#faq' or '#portfolio' smoothly from any route
+    if (trimmed.startsWith('/#') || trimmed.startsWith('#')) {
+      const targetId = trimmed.replace(/^\/?#/, '');
+      const normalizedCur = normalizeRoutePath(currentPath);
+      if (normalizedCur !== '/') {
+        window.history.pushState({}, '', '/');
+        setCurrentPath('/');
+        setTimeout(() => {
+          document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
+        }, 140);
+      } else {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
+      }
+      return;
+    }
+
+    const normalized = normalizeRoutePath(trimmed);
+    window.history.pushState({}, '', normalized);
+    setCurrentPath(normalized);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
     const handlePopState = () => {
-      setCurrentPath(window.location.pathname || '/');
+      setCurrentPath(normalizeRoutePath(window.location.pathname || '/'));
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const resolvedRoute = useMemo(() => resolveAppRoute(currentPath), [currentPath]);
+  const normalizedCurrentPath = useMemo(() => normalizeRoutePath(currentPath), [currentPath]);
+  const resolvedRoute = useMemo(() => resolveAppRoute(normalizedCurrentPath), [normalizedCurrentPath]);
   const isAdminRoute = resolvedRoute.type === 'admin';
 
   // Ensure full admin state loads if navigating client-side into /cmssuperadmin2026
@@ -139,13 +182,17 @@ function AppContent() {
   useEffect(() => {
     if (!hydrated) return;
     const isHome = resolvedRoute.type === 'home';
-    const matchedPage = (publicContent.pages || []).find((p) => p.slug === currentPath);
-    const title =
+    const matchedPage = (publicContent.pages || []).find(
+      (p) => normalizeRoutePath(p.slug) === normalizedCurrentPath
+    );
+    const brandName = content.settings?.brand_name || 'Midecoys Photography';
+    const rawTitle =
       resolvedRoute.type === 'not_found'
-        ? `Page Not Found | ${content.settings?.brand_name || 'Midecoys Photography'}`
+        ? `Page Not Found | ${brandName}`
         : isHome
         ? content.settings?.seo_title || matchedPage?.seo_title
         : matchedPage?.seo_title || content.settings?.seo_title;
+    const title = resolvePageSeoTitle(rawTitle, brandName, brandName);
     const description = isHome
       ? content.settings?.seo_description || matchedPage?.seo_description
       : matchedPage?.seo_description || content.settings?.seo_description;
@@ -227,12 +274,53 @@ function AppContent() {
         />
       );
     }
+    if (!hydrated) {
+      return (
+        <div
+          data-testid="admin-loading-skeleton"
+          aria-busy="true"
+          className="min-h-dvh bg-[#F4F6FA] flex items-center justify-center p-6"
+        >
+          <div className="flex flex-col items-center gap-3 text-zinc-600">
+            <div className="w-8 h-8 rounded-full border-2 border-zinc-300 border-t-[#141519] animate-spin" />
+            <p className="text-xs font-semibold tracking-wide">Loading live studio portal...</p>
+          </div>
+        </div>
+      );
+    }
     return <AdminDashboard onViewPublicSite={() => navigate('/')} />;
   }
 
-  // On a brand-new device with no warm local snapshot yet, avoid flashing hardcoded
-  // placeholder copy or fallback SVGs while the prefetched live Supabase payload arrives.
-  if (!hydrated && loading) {
+  // Never render hardcoded former INITIAL_CONTENT on any public route before live
+  // Supabase data (or a verified offline snapshot) has loaded.
+  if (!hydrated) {
+    if (loadFailed) {
+      return (
+        <div
+          data-testid="studio-load-error"
+          className="min-h-dvh bg-[#090A08] text-[#F6F7F3] flex items-center justify-center p-6"
+        >
+          <div className="max-w-md w-full rounded-3xl bg-[#151813] border border-white/10 p-8 text-center space-y-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#C5FF3D]">
+              Midecoys Photography Studio
+            </p>
+            <h1 className="text-xl sm:text-2xl font-display font-semibold text-[#F6F7F3]">
+              Unable to reach live studio content
+            </h1>
+            <p className="text-sm text-[#A9AEA4] leading-relaxed">
+              {cmsError || 'Please check your internet connection and tap below to load the latest content.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => refreshContent()}
+              className="inline-flex items-center justify-center px-6 h-11 rounded-full bg-[#C5FF3D] text-[#090A08] text-sm font-bold hover:brightness-105 transition cursor-pointer"
+            >
+              Retry Loading
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div
         data-testid="studio-loading-skeleton"
@@ -454,7 +542,7 @@ function AppContent() {
           showGuideButton={content.settings.navbar_show_guide_button}
           contactWhatsapp={resolvedWhatsapp}
           navigationItems={publicContent.navigation}
-          currentPath={currentPath}
+          currentPath={normalizedCurrentPath}
           onNavigate={navigate}
           onOpenBookingModal={() => handleOpenBookingModal()}
           onOpenEmailGuide={() => setEmailGuideOpen(true)}
@@ -474,7 +562,7 @@ function AppContent() {
         )}
 
         <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
-          <PageTransition routeKey={currentPath}>
+          <PageTransition routeKey={normalizedCurrentPath}>
             {resolvedRoute.type === 'about' && (
               <AboutPage onOpenBookingModal={() => handleOpenBookingModal()} />
             )}
@@ -564,7 +652,7 @@ function AppContent() {
         />
 
         <MobileBottomBar
-          currentPath={currentPath}
+          currentPath={normalizedCurrentPath}
           hidden={Boolean(activeProject) || bookingModalOpen}
           onExplorePortfolio={() => {
             const el = document.getElementById('portfolio');

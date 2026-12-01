@@ -4,6 +4,7 @@ import { RevealText } from '../motion/RevealText';
 import { ParallaxImage } from '../motion/ParallaxImage';
 import { AnimatedCounter } from '../motion/AnimatedCounter';
 import { SectionCharacterHost } from '../motion/PeekCharacter';
+import { resolveDisplayCreatorName } from '../../utils/logic';
 
 export interface AboutSectionProps {
   settings: SiteSettings;
@@ -12,6 +13,7 @@ export interface AboutSectionProps {
 
 export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics }) => {
   const portraitSrc = settings.about_image_url || settings.studio_image_url;
+  const displayCreator = resolveDisplayCreatorName(settings);
 
   return (
     <section id="about" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5 overflow-x-clip">
@@ -23,7 +25,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
             <div className="relative z-10 rounded-2xl sm:rounded-3xl overflow-hidden bg-[#151813] border border-white/10 aspect-[4/3.1] sm:aspect-[4/4.6] shadow-2xl">
               <ParallaxImage
                 src={portraitSrc}
-                alt={`${settings.creator_name} in the photography studio`}
+                alt={`${displayCreator} in the photography studio`}
                 offset={22}
                 containerClassName="w-full h-full"
                 className="w-full h-full object-cover grayscale contrast-110"
@@ -89,14 +91,14 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ settings, statistics
               <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-full overflow-hidden bg-[#C5FF3D] border-2 border-[#C5FF3D]/40 shrink-0">
                 <img
                   src={settings.hero_image_url}
-                  alt={settings.creator_name}
+                  alt={displayCreator}
                   loading="lazy"
                   decoding="async"
                   className="w-full h-full object-cover object-top"
                 />
               </div>
               <div>
-                <h4 className="text-sm font-bold text-[#F6F7F3]">{settings.creator_name}</h4>
+                <h4 className="text-sm font-bold text-[#F6F7F3]">{displayCreator}</h4>
                 {(settings.about_signature_role ??
                   'Photographer & Creative Director since 2018') && (
                   <p className="text-xs text-[#A0A49B]">

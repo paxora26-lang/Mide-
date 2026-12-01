@@ -3,6 +3,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { SiteSettings } from '../../types/database';
 import { MagneticButton } from '../motion/MagneticButton';
 import { SectionCharacterHost } from '../motion/PeekCharacter';
+import { resolveDisplayCreatorName } from '../../utils/logic';
 
 export interface GreenCtaBannerProps {
   settings: SiteSettings;
@@ -32,7 +33,7 @@ export const GreenCtaBanner: React.FC<GreenCtaBannerProps> = ({
                 <div className="lg:hidden w-10 h-10 rounded-full overflow-hidden bg-[#090A08] border border-[#090A08]/20 shrink-0">
                   <img
                     src={settings.hero_image_url}
-                    alt={settings.creator_name}
+                    alt={resolveDisplayCreatorName(settings)}
                     loading="lazy"
                     decoding="async"
                     referrerPolicy="no-referrer"
@@ -75,7 +76,7 @@ export const GreenCtaBanner: React.FC<GreenCtaBannerProps> = ({
               <div className="w-56 aspect-[4/4.2] rounded-3xl overflow-hidden bg-[#090A08] border border-[#090A08]/15 shadow-2xl">
                 <img
                   src={settings.hero_image_url}
-                  alt={settings.creator_name}
+                  alt={resolveDisplayCreatorName(settings)}
                   loading="lazy"
                   decoding="async"
                   referrerPolicy="no-referrer"

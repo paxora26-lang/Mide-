@@ -26,7 +26,10 @@
     <script>
       (function () {
         try {
-          if (!/^\/cmssuperadmin2026(?:\/|$)/i.test(window.location.pathname || '/')) {
+          if (
+            !window.__MIDECOYS_INITIAL_DATA__ &&
+            !/^\/cmssuperadmin2026(?:\/|$)/i.test(window.location.pathname || '/')
+          ) {
             var fetchLive = function () {
               return fetch('/api/public/content?_ts=' + Date.now(), {
                 cache: 'no-store',

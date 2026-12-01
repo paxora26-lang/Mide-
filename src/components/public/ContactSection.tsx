@@ -6,6 +6,7 @@ import { SectionCharacterHost } from '../motion/PeekCharacter';
 import {
   resolveStudioWhatsAppDisplay,
   resolveStudioWhatsAppNumber,
+  normalizeInstagramUrl,
 } from '../../utils/logic';
 
 export interface ContactSectionProps {
@@ -16,7 +17,8 @@ export interface ContactSectionProps {
 export const ContactSection: React.FC<ContactSectionProps> = ({ settings }) => {
   const displayWhatsapp = resolveStudioWhatsAppDisplay(settings);
   const cleanWhatsappDigits = resolveStudioWhatsAppNumber(settings);
-  const cleanInstagramHandle = (settings.contact_instagram || '').replace(/^@+/, '');
+  const instagramHref = normalizeInstagramUrl(settings.contact_instagram);
+  const emailTrimmed = (settings.contact_email || '').trim();
   return (
     <section id="contact" className="py-12 sm:py-20 md:py-28 bg-[#090A08] border-b border-white/5 overflow-x-clip">
       <div className="studio-container">
@@ -39,63 +41,69 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ settings }) => {
           <div className="lg:col-span-7 relative isolate mt-12 lg:mt-0">
             <SectionCharacterHost section="contact" />
             <div className="relative z-10 rounded-2xl sm:rounded-3xl bg-[#151813] border border-white/10 divide-y divide-white/8 overflow-hidden">
-            <a
-              href={`mailto:${settings.contact_email}`}
-              className="p-3.5 sm:p-5 min-h-[56px] flex items-center justify-between gap-3.5 hover:bg-white/[0.025] transition-colors group"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <Mail className="w-4 h-4 text-[#C5FF3D] shrink-0" />
-                <div className="min-w-0">
-                  <span className="text-[11px] font-medium text-[#A9AEA4] block">
-                    Email
-                  </span>
-                  <span className="text-sm font-semibold text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors truncate block">
-                    {settings.contact_email}
-                  </span>
+            {emailTrimmed && (
+              <a
+                href={`mailto:${emailTrimmed}`}
+                className="p-3.5 sm:p-5 min-h-[56px] flex items-center justify-between gap-3.5 hover:bg-white/[0.025] transition-colors group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Mail className="w-4 h-4 text-[#C5FF3D] shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-medium text-[#A9AEA4] block">
+                      Email
+                    </span>
+                    <span className="text-sm font-semibold text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors truncate block">
+                      {emailTrimmed}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <ArrowUpRight className="w-4 h-4 text-[#A9AEA4] group-hover:text-[#C5FF3D] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
-            </a>
+                <ArrowUpRight className="w-4 h-4 text-[#A9AEA4] group-hover:text-[#C5FF3D] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+              </a>
+            )}
 
-            <a
-              href={`https://wa.me/${cleanWhatsappDigits}`}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="p-3.5 sm:p-5 min-h-[56px] flex items-center justify-between gap-3.5 hover:bg-white/[0.025] transition-colors group"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <MessageSquare className="w-4 h-4 text-[#C5FF3D] shrink-0" />
-                <div className="min-w-0">
-                  <span className="text-[11px] font-medium text-[#A9AEA4] block">
-                    WhatsApp
-                  </span>
-                  <span className="text-sm font-semibold text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors truncate block">
-                    {displayWhatsapp}
-                  </span>
+            {cleanWhatsappDigits && (
+              <a
+                href={`https://wa.me/${cleanWhatsappDigits}`}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="p-3.5 sm:p-5 min-h-[56px] flex items-center justify-between gap-3.5 hover:bg-white/[0.025] transition-colors group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <MessageSquare className="w-4 h-4 text-[#C5FF3D] shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-medium text-[#A9AEA4] block">
+                      WhatsApp
+                    </span>
+                    <span className="text-sm font-semibold text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors truncate block">
+                      {displayWhatsapp}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <ArrowUpRight className="w-4 h-4 text-[#A9AEA4] group-hover:text-[#C5FF3D] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
-            </a>
+                <ArrowUpRight className="w-4 h-4 text-[#A9AEA4] group-hover:text-[#C5FF3D] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+              </a>
+            )}
 
-            <a
-              href={`https://instagram.com/${cleanInstagramHandle}`}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="p-3.5 sm:p-5 min-h-[56px] flex items-center justify-between gap-3.5 hover:bg-white/[0.025] transition-colors group"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <Instagram className="w-4 h-4 text-[#C5FF3D] shrink-0" />
-                <div className="min-w-0">
-                  <span className="text-[11px] font-medium text-[#A9AEA4] block">
-                    Instagram
-                  </span>
-                  <span className="text-sm font-semibold text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors truncate block">
-                    {settings.contact_instagram}
-                  </span>
+            {instagramHref && (
+              <a
+                href={instagramHref}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="p-3.5 sm:p-5 min-h-[56px] flex items-center justify-between gap-3.5 hover:bg-white/[0.025] transition-colors group"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Instagram className="w-4 h-4 text-[#C5FF3D] shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-medium text-[#A9AEA4] block">
+                      Instagram
+                    </span>
+                    <span className="text-sm font-semibold text-[#F6F7F3] group-hover:text-[#C5FF3D] transition-colors truncate block">
+                      {settings.contact_instagram}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <ArrowUpRight className="w-4 h-4 text-[#A9AEA4] group-hover:text-[#C5FF3D] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
-            </a>
+                <ArrowUpRight className="w-4 h-4 text-[#A9AEA4] group-hover:text-[#C5FF3D] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+              </a>
+            )}
 
             <div className="p-3.5 sm:p-5 min-h-[56px] flex items-center gap-3">
               <MapPin className="w-4 h-4 text-[#C5FF3D] shrink-0" />

@@ -22,6 +22,7 @@ import {
   mergeGalleryImages,
   MAX_PROJECT_GALLERY_IMAGES,
   resolveBrandVisuals,
+  resolveDisplayCreatorName,
 } from '../../utils/logic';
 import {
   Plus,
@@ -790,7 +791,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       description: '',
       client: '',
       year: new Date().getFullYear(),
-      cover_image: content.portfolio[0]?.cover_image || '/assets/studio/product-bottle.svg',
+      cover_image: content.portfolio[0]?.cover_image || '/assets/studio/case-marete.svg',
       gallery_images: [],
       deliverables: ['Creative Direction', 'High-Res Retouching'],
       featured: false,
@@ -1326,6 +1327,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             title={headerConfig.title}
             description={headerConfig.description}
             primaryAction={headerConfig.primaryAction}
+            adminName={resolveDisplayCreatorName(content.settings)}
+            avatarUrl={content.settings.hero_image_url}
             adminEmail={adminEmail}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
@@ -5537,7 +5540,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="relative aspect-4/3 rounded-2xl overflow-hidden bg-zinc-900">
                             <img
                               src={
-                                editingProject.cover_image || '/assets/studio/product-bottle.svg'
+                                editingProject.cover_image || '/assets/studio/case-marete.svg'
                               }
                               alt={editingProject.title || 'Preview'}
                               className="w-full h-full object-cover"

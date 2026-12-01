@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { useCMS } from '../../context/CMSContext';
 import {
   buildWhatsAppClickToChatUrl,
+  resolveDisplayCreatorName,
   resolveStudioWhatsAppNumber,
 } from '../../utils/logic';
 
@@ -99,7 +100,7 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
           aria-label={
             activePackage
               ? `Chat on WhatsApp about the ${activePackage} package`
-              : `Chat with ${settings.creator_name || 'Davi Arraes'} on WhatsApp`
+              : `Chat with ${resolveDisplayCreatorName(settings)} on WhatsApp`
           }
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}

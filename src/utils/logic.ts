@@ -244,7 +244,7 @@ export interface BookingWhatsAppPayload {
  * visitor's selected work category / package and submitted booking details.
  */
 export function buildBookingWhatsAppMessage(payload: BookingWhatsAppPayload): string {
-  const studio = (payload.brandName || 'davi.arraes').trim();
+  const studio = (payload.brandName || 'Midecoys Photography').trim();
   const lines: string[] = [
     `Hello ${studio}! I'd like to request a production quote.`,
     '',
@@ -858,4 +858,134 @@ export function mergePublicSnapshotWithDefaults<
   }
   return merged as T;
 }
+
+/**
+ * Normalizes internal app route paths by stripping query strings, hashes, and
+ * trailing slashes (except root '/') so page SEO lookups and active nav states
+ * never mismatch on '/about/' or '/#faq'.
+ */
+export function normalizeRoutePath(rawPath?: string | null): string {
+  const withoutQuery = (rawPath || '/').split(/[?#]/)[0] || '/';
+  const collapsed = withoutQuery.replace(/\/{2,}/g, '/');
+  const trimmed = collapsed.length > 1 ? collapsed.replace(/\/+$/, '') : collapsed;
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+/**
+ * Normalizes a CMS Instagram field (either '@handle', 'handle', or full
+ * 'https://instagram.com/handle') into a valid external Instagram profile URL.
+ * Returns null if the field is empty or uses a disallowed scheme.
+ */
+export function normalizeInstagramUrl(raw?: string | null): string | null {
+  const value = (raw || '').trim();
+  if (!value) return null;
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+    // Reject javascript:, data:, vbscript:, etc.
+    return null;
+  }
+  const handle = value
+    .replace(/^(?:www\.)?instagram\.com\//i, '')
+    .replace(/^@+/, '')
+    .replace(/^\/+/, '')
+    .trim();
+  if (!handle) return null;
+  return `https://instagram.com/${handle}`;
+}
+
+/**
+ * Validates that a server redirect target is either a safe http(s) URL or a
+ * single-slash root-relative path (blocking protocol-relative '//evil.com',
+ * CRLF/control-character header injection, and javascript:/data: schemes).
+ */
+export function isSafeRedirectUrl(raw?: string | null): boolean {
+  const value = (raw || '').trim();
+  if (!value) return false;
+  if (/[\r\n\x00-\x1f\x7f]/.test(value)) return false;
+  if (value.startsWith('/')) {
+    return !value.startsWith('//');
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+const LEGACY_TEMPLATE_BRANDS = new Set([
+  'davi arraes',
+  'davi.arraes',
+  'davi arraes photography',
+  'davi arraes studio',
+]);
+
+/**
+ * Resolves the public display creator/studio name. If `creator_name` still holds
+ * the untouched legacy template value ("Davi Arraes") while `brand_name` has been
+ * customized (e.g. "mide.coys"), displays the live `brand_name` instead so former
+ * placeholder branding never leaks into modals, signatures, or headers.
+ */
+export function resolveDisplayCreatorName(settings?: {
+  creator_name?: string | null;
+  brand_name?: string | null;
+} | null): string {
+  const creator = (settings?.creator_name || '').trim();
+  const brand = (settings?.brand_name || '').trim();
+  const brandIsCustom = Boolean(brand) && !LEGACY_TEMPLATE_BRANDS.has(brand.toLowerCase());
+  const creatorIsLegacy = !creator || LEGACY_TEMPLATE_BRANDS.has(creator.toLowerCase());
+
+  if (creatorIsLegacy && brandIsCustom) {
+    return brand;
+  }
+  if (creator) return creator;
+  if (brand) return brand;
+  return 'Midecoys Photography';
+}
+
+/**
+ * Resolves a page's SEO title without leaking legacy template branding
+ * ("Davi Arraes Photography" / "Davi Arraes") when the studio brand name has
+ * been customized in CMS settings.
+ */
+export function resolvePageSeoTitle(
+  pageSeoTitle?: string | null,
+  brandName?: string | null,
+  fallbackTitle?: string | null
+): string {
+  const cleanBrand = (brandName || '').trim();
+  const brandIsCustom = Boolean(cleanBrand) && !LEGACY_TEMPLATE_BRANDS.has(cleanBrand.toLowerCase());
+  const raw = (pageSeoTitle || fallbackTitle || '').trim();
+  if (!raw) return cleanBrand || 'Midecoys Photography';
+  if (!brandIsCustom) return raw;
+  return raw
+    .replace(/Davi Arraes Photography/gi, cleanBrand)
+    .replace(/Davi Arraes Studio/gi, cleanBrand)
+    .replace(/Davi Arraes/gi, cleanBrand);
+}
+
+/**
+ * Safely serializes an object for embedding inside an HTML `<script>` tag,
+ * escaping `<`, `>`, `&`, and Unicode line separators to prevent script breakout.
+ */
+export function serializeInlineBootstrapJson(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+
 

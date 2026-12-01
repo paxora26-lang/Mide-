@@ -32,6 +32,7 @@ import {
 declare global {
   interface Window {
     __MIDECOYS_CONTENT_PROMISE__?: Promise<any> | null;
+    __MIDECOYS_INITIAL_DATA__?: any;
   }
 }
 
@@ -40,10 +41,45 @@ function isAdminLocation(): boolean {
   return /^\/cmssuperadmin2026(?:\/|$)/i.test(window.location.pathname || '/');
 }
 
+function safeStorageGet(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore Safari Private Browsing or storage quota limits gracefully
+  }
+}
+
+function safeStorageRemove(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage removal errors in restricted contexts
+  }
+}
+
+async function safeReadJson<T = any>(res: Response): Promise<T | null> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 function readWarmPublicSnapshot(): CMSContentState | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(CMS_PUBLIC_SNAPSHOT_KEY);
+    const raw = safeStorageGet(CMS_PUBLIC_SNAPSHOT_KEY);
     const parsed = parseCachedPublicSnapshot(raw);
     if (!parsed) return null;
     return mergePublicSnapshotWithDefaults(INITIAL_CONTENT, parsed);
@@ -56,9 +92,25 @@ function writeWarmPublicSnapshot(state: CMSContentState): void {
   if (typeof window === 'undefined') return;
   try {
     const serialized = serializePublicSnapshotForCache(state);
-    window.localStorage.setItem(CMS_PUBLIC_SNAPSHOT_KEY, serialized);
+    safeStorageSet(CMS_PUBLIC_SNAPSHOT_KEY, serialized);
   } catch {
     // Ignore Safari Private Browsing or storage quota limits gracefully
+  }
+}
+
+function readServerBootstrapData(): { state: CMSContentState; raw: any } | null {
+  if (typeof window === 'undefined' || isAdminLocation()) return null;
+  try {
+    const raw = window.__MIDECOYS_INITIAL_DATA__;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    if (!raw.settings || typeof raw.settings !== 'object' || !Array.isArray(raw.portfolio)) {
+      return null;
+    }
+    const merged = mergePublicSnapshotWithDefaults(INITIAL_CONTENT, raw);
+    writeWarmPublicSnapshot(merged);
+    return { state: merged, raw };
+  } catch {
+    return null;
   }
 }
 
@@ -121,6 +173,7 @@ interface CMSContextType {
   metrics: PlatformMetrics | null;
   loading: boolean;
   hydrated: boolean;
+  loadFailed: boolean;
   error: string | null;
   getLastError: () => string | null;
   checkSupabaseHealth: () => Promise<any>;
@@ -215,24 +268,47 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     offlineFallbackSnapshotRef.current = readWarmPublicSnapshot();
   }
 
-  const [content, setContent] = useState<CMSContentState>(() => INITIAL_CONTENT);
-  const [diagnostics, setDiagnostics] = useState<SupabaseDiagnostics | null>(null);
-  const [persistence, setPersistence] = useState<PersistenceStatus | null>(null);
-  const [metrics, setMetrics] = useState<PlatformMetrics | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [hydrated, setHydrated] = useState<boolean>(false);
+  // Synchronously adopt server-inlined live Supabase data on Frame 0 so the page
+  // renders once immediately with live content and ZERO former placeholder flash.
+  const initialBootstrapRef = useRef<{ state: CMSContentState; raw: any } | null | undefined>(
+    undefined
+  );
+  if (initialBootstrapRef.current === undefined) {
+    initialBootstrapRef.current = readServerBootstrapData();
+  }
+  const hasServerBootstrap = Boolean(initialBootstrapRef.current);
+
+  const [content, setContent] = useState<CMSContentState>(
+    () => initialBootstrapRef.current?.state || INITIAL_CONTENT
+  );
+  const [diagnostics, setDiagnostics] = useState<SupabaseDiagnostics | null>(
+    () => initialBootstrapRef.current?.raw?.diagnostics || null
+  );
+  const [persistence, setPersistence] = useState<PersistenceStatus | null>(
+    () => initialBootstrapRef.current?.raw?.persistence || null
+  );
+  const [metrics, setMetrics] = useState<PlatformMetrics | null>(
+    () => initialBootstrapRef.current?.raw?.metrics || null
+  );
+  const [loading, setLoading] = useState<boolean>(() => !hasServerBootstrap);
+  const [hydrated, setHydrated] = useState<boolean>(() => hasServerBootstrap);
+  const [loadFailed, setLoadFailed] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [adminUser, setAdminUser] = useState<{ email: string; role: string } | null>(null);
-  const hasLoadedRef = useRef<boolean>(false);
+  const hasLoadedRef = useRef<boolean>(hasServerBootstrap);
   const isAuthenticatedRef = useRef<boolean>(false);
   const lastVisibilitySyncRef = useRef<number>(0);
   const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateVersionRef = useRef<number>(0);
-  const lastConfirmedVersionRef = useRef<number>(0);
-  const lastConfirmedRevalidatedAtRef = useRef<number>(0);
+  const lastConfirmedVersionRef = useRef<number>(
+    Number(initialBootstrapRef.current?.raw?.persistence?.version || 0)
+  );
+  const lastConfirmedRevalidatedAtRef = useRef<number>(
+    Date.parse(String(initialBootstrapRef.current?.raw?.lastRevalidatedAt || '')) || 0
+  );
   const lastApiErrorRef = useRef<string | null>(null);
-  const initialPrefetchConsumedRef = useRef<boolean>(false);
+  const initialPrefetchConsumedRef = useRef<boolean>(hasServerBootstrap);
 
   const getLastError = useCallback(() => lastApiErrorRef.current, []);
 
@@ -306,7 +382,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const getAuthHeaders = (): Record<string, string> => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('davi_admin_session_token') : null;
+    const token = safeStorageGet('davi_admin_session_token');
     const headers: Record<string, string> = {};
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
@@ -358,13 +434,13 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/auth/me?_ts=${Date.now()}`);
       if (res.ok) {
-        const data = await res.json();
-        if (data.authenticated) {
+        const data = await safeReadJson(res);
+        if (data?.authenticated) {
           isAuthenticatedRef.current = true;
           setIsAuthenticated(true);
           if (data.admin) setAdminUser(data.admin);
           if (data.sessionId) {
-            localStorage.setItem('davi_admin_session_token', data.sessionId);
+            safeStorageSet('davi_admin_session_token', data.sessionId);
           }
           return true;
         }
@@ -440,6 +516,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return next;
       });
       setError(null);
+      setLoadFailed(false);
       hasLoadedRef.current = true;
       setHydrated(true);
     },
@@ -452,14 +529,20 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const shouldShowLoading = !hasLoadedRef.current && !options?.silent;
       if (shouldShowLoading) {
         setLoading(true);
+        setLoadFailed(false);
       }
       const applyOfflineFallback = (message: string) => {
-        if (!hasLoadedRef.current) {
+        if (!hasLoadedRef.current && fetchVersion === stateVersionRef.current) {
           setError(message);
           if (offlineFallbackSnapshotRef.current) {
             setContent(offlineFallbackSnapshotRef.current);
+            setHydrated(true);
+            setLoadFailed(false);
+          } else {
+            // Never silently render hardcoded former INITIAL_CONTENT when no live or
+            // previously saved snapshot exists — keep hydrated=false and show Retry UI.
+            setLoadFailed(true);
           }
-          setHydrated(true);
         }
       };
 
@@ -498,7 +581,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               });
             }
             if (res.ok) {
-              data = await res.json();
+              data = await safeReadJson(res);
             }
           }
 
@@ -514,9 +597,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
 
           // If an admin session token exists locally, verify auth in background without delaying paint
-          const hasStoredToken =
-            typeof window !== 'undefined' &&
-            Boolean(window.localStorage.getItem('davi_admin_session_token'));
+          const hasStoredToken = Boolean(safeStorageGet('davi_admin_session_token'));
           if (hasStoredToken && !options?.skipAuthCheck) {
             void checkAuth();
           }
@@ -531,8 +612,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await new Promise((r) => setTimeout(r, 900));
           res = await authedFetch(`${baseEndpoint}?_ts=${Date.now()}`, { cache: 'no-store' });
         }
-        if (res.ok) {
-          const data = await res.json();
+        const data = res.ok ? await safeReadJson(res) : null;
+        if (data) {
           if (fetchVersion < stateVersionRef.current) {
             return;
           }
@@ -548,7 +629,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           'Connection issue while syncing studio data. Please tap Retry to reconnect.'
         );
       } finally {
-        if (shouldShowLoading) {
+        // Never allow a superseded/stale fetch to clear loading while a newer fetch is in flight
+        if (shouldShowLoading && fetchVersion === stateVersionRef.current) {
           setLoading(false);
         }
       }
@@ -577,7 +659,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [notifyContentUpdated, refreshContent]);
 
   useEffect(() => {
-    refreshContent();
+    // If server-inlined live data already hydrated Frame 0, only verify auth/sync silently
+    refreshContent({ silent: hasLoadedRef.current });
     return () => {
       if (silentSyncTimerRef.current) clearTimeout(silentSyncTimerRef.current);
     };
@@ -630,7 +713,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       });
-      return await res.json();
+      const data = await safeReadJson(res);
+      if (!data) {
+        return { ok: false, error: `Server returned an unexpected response (HTTP ${res.status}).` };
+      }
+      return data;
     } catch {
       return { ok: false, error: 'Failed to generate administrator access link.' };
     }
@@ -643,11 +730,11 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, masterKey }),
       });
-      const data = await res.json();
-      if (data.ok) {
+      const data = await safeReadJson(res);
+      if (data?.ok) {
         const sId = data.sessionId || data.token;
         if (sId) {
-          localStorage.setItem('davi_admin_session_token', sId);
+          safeStorageSet('davi_admin_session_token', sId);
         }
         isAuthenticatedRef.current = true;
         setIsAuthenticated(true);
@@ -655,7 +742,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await refreshContent({ silent: true, skipAuthCheck: true });
         return { ok: true };
       }
-      return { ok: false, error: data.error || 'Invalid credentials.' };
+      return { ok: false, error: data?.error || 'Invalid credentials.' };
     } catch {
       return { ok: false, error: 'Connection error while verifying administrator access.' };
     }
@@ -667,7 +754,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Ignore
     }
-    localStorage.removeItem('davi_admin_session_token');
+    safeStorageRemove('davi_admin_session_token');
     isAuthenticatedRef.current = false;
     setIsAuthenticated(false);
     setAdminUser(null);
@@ -681,8 +768,8 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(enquiry),
       });
-      const data = await res.json();
-      if (res.ok && data.ok) {
+      const data = await safeReadJson(res);
+      if (res.ok && data?.ok) {
         if (data.enquiry) {
           setContent((prev) => ({
             ...prev,
@@ -691,7 +778,10 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return { ok: true, message: data.message };
       }
-      return { ok: false, errors: data.errors };
+      return {
+        ok: false,
+        errors: data?.errors || { form: 'Could not submit inquiry right now. Please try again.' },
+      };
     } catch {
       return { ok: false, errors: { form: 'Failed to submit inquiry. Please try again later.' } };
     }
@@ -704,15 +794,18 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (res.ok && data.ok) {
+      const data = await safeReadJson(res);
+      if (res.ok && data?.ok) {
         return {
           ok: true,
           message: data.message,
           isDuplicate: data.isDuplicate,
         };
       }
-      return { ok: false, errors: data.errors };
+      return {
+        ok: false,
+        errors: data?.errors || { form: 'Could not complete signup right now. Please try again.' },
+      };
     } catch {
       return {
         ok: false,
@@ -1562,7 +1655,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const res = await authedFetch(`/api/cms/media/${id}/signed-url`, { method: 'POST' });
       if (res.ok) {
-        return await res.json();
+        return await safeReadJson<{ signedUrl: string; expiresAt: string }>(res);
       }
     } catch (e) {
       console.error(e);
@@ -1816,6 +1909,7 @@ export const CMSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         metrics,
         loading,
         hydrated,
+        loadFailed,
         error,
         getLastError,
         checkSupabaseHealth,

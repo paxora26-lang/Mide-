@@ -17,6 +17,7 @@ export interface AdminHeaderProps {
   };
   adminName?: string;
   adminEmail?: string;
+  avatarUrl?: string;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onRefresh: () => void;
@@ -29,7 +30,8 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   title,
   description,
   primaryAction,
-  adminName = 'Davi A.',
+  adminName = 'Studio Admin',
+  avatarUrl,
   searchQuery,
   onSearchChange,
   onRefresh,
@@ -158,9 +160,9 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
               className="h-11 sm:h-9 flex items-center gap-1.5 sm:gap-2 bg-[#F4F6FA] hover:bg-zinc-200/70 rounded-full pl-1.5 pr-2.5 sm:pl-1 sm:pr-3 transition-colors cursor-pointer"
             >
               <img
-                src="/assets/studio/photographer-portrait.svg"
+                src={avatarUrl || '/icon.svg'}
                 alt={adminName}
-                className="w-7 h-7 rounded-full object-cover bg-[#60A5FA] shrink-0"
+                className="w-7 h-7 rounded-full object-cover object-top bg-[#141519] shrink-0"
               />
               <span className="text-xs font-extrabold text-[#141519] tracking-tight hidden sm:inline whitespace-nowrap">
                 {adminName}

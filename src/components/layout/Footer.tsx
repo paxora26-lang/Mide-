@@ -1,7 +1,7 @@
 import React from 'react';
 import { Instagram, Mail, MessageSquare, ArrowUpRight } from 'lucide-react';
 import { NavigationItem, ServiceItem } from '../../types/database';
-import { sanitizeWhatsAppNumber } from '../../utils/logic';
+import { sanitizeWhatsAppNumber, normalizeInstagramUrl } from '../../utils/logic';
 
 export interface FooterProps {
   brandName?: string;
@@ -108,31 +108,41 @@ export const Footer: React.FC<FooterProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-start sm:justify-end lg:justify-start gap-2.5 shrink-0 lg:pt-1">
-              <a
-                href={`https://instagram.com/${contactInstagram.replace(/^@+/, '')}`}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label="Instagram"
-                className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-[#151813] border border-white/10 flex items-center justify-center text-[#A0A49B] hover:text-[#C5FF3D] hover:border-[#C5FF3D]/50 transition-colors"
-              >
-                <Instagram className="w-4 h-4" />
-              </a>
-              <a
-                href={`https://wa.me/${sanitizeWhatsAppNumber(contactWhatsapp)}`}
-                target="_blank"
-                rel="noreferrer noopener"
-                aria-label="WhatsApp"
-                className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-[#151813] border border-white/10 flex items-center justify-center text-[#A0A49B] hover:text-[#C5FF3D] hover:border-[#C5FF3D]/50 transition-colors"
-              >
-                <MessageSquare className="w-4 h-4" />
-              </a>
-              <a
-                href={`mailto:${contactEmail}`}
-                aria-label="Email"
-                className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-[#151813] border border-white/10 flex items-center justify-center text-[#A0A49B] hover:text-[#C5FF3D] hover:border-[#C5FF3D]/50 transition-colors"
-              >
-                <Mail className="w-4 h-4" />
-              </a>
+              {(() => {
+                const igUrl = normalizeInstagramUrl(contactInstagram);
+                if (!igUrl) return null;
+                return (
+                  <a
+                    href={igUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    aria-label="Instagram"
+                    className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-[#151813] border border-white/10 flex items-center justify-center text-[#A0A49B] hover:text-[#C5FF3D] hover:border-[#C5FF3D]/50 transition-colors"
+                  >
+                    <Instagram className="w-4 h-4" />
+                  </a>
+                );
+              })()}
+              {sanitizeWhatsAppNumber(contactWhatsapp) && (
+                <a
+                  href={`https://wa.me/${sanitizeWhatsAppNumber(contactWhatsapp)}`}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  aria-label="WhatsApp"
+                  className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-[#151813] border border-white/10 flex items-center justify-center text-[#A0A49B] hover:text-[#C5FF3D] hover:border-[#C5FF3D]/50 transition-colors"
+                >
+                  <MessageSquare className="w-4 h-4" />
+                </a>
+              )}
+              {(contactEmail || '').trim() && (
+                <a
+                  href={`mailto:${contactEmail.trim()}`}
+                  aria-label="Email"
+                  className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-[#151813] border border-white/10 flex items-center justify-center text-[#A0A49B] hover:text-[#C5FF3D] hover:border-[#C5FF3D]/50 transition-colors"
+                >
+                  <Mail className="w-4 h-4" />
+                </a>
+              )}
 
               {showGuideButton !== false && onOpenEmailGuide && (
                 <button

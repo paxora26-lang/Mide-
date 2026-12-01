@@ -10,6 +10,7 @@ import { useMotionSettings } from '../motion/MotionProvider';
 import { transitions } from '../../lib/motion/transitions';
 import { variants } from '../../lib/motion/variants';
 import { SectionCharacterHost } from '../motion/PeekCharacter';
+import { resolveDisplayCreatorName } from '../../utils/logic';
 
 export interface HeroProps {
   settings: SiteSettings;
@@ -174,7 +175,7 @@ export const Hero: React.FC<HeroProps> = ({
                 <div className="relative z-10 w-full h-full rounded-2xl sm:rounded-3xl overflow-hidden border border-white/10 bg-[#151813] shadow-2xl">
                   <RevealImage
                     src={settings.hero_image_url}
-                    alt={settings.creator_name}
+                    alt={resolveDisplayCreatorName(settings)}
                     priority={true}
                     containerClassName="w-full h-full"
                     className="w-full h-full object-cover object-top filter contrast-[1.04]"

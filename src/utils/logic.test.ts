@@ -21,6 +21,12 @@ import {
   normalizeThemePatch,
   selectPublishedContent,
   resolveAppRoute,
+  normalizeRoutePath,
+  normalizeInstagramUrl,
+  isSafeRedirectUrl,
+  resolveDisplayCreatorName,
+  resolvePageSeoTitle,
+  serializeInlineBootstrapJson,
   POPUP_COOLDOWN_MS,
   shouldShowEntryPopup,
   parseBulkImageUrls,
@@ -853,5 +859,90 @@ test('Public CMS snapshot cache round-trips saved text/images, strips private ad
   assert.equal(parseCachedPublicSnapshot(JSON.stringify({ _snapshotVersion: 999, settings: {}, portfolio: [] })), null);
   assert.equal(parseCachedPublicSnapshot(JSON.stringify({ _snapshotVersion: 1, settings: {} })), null);
 });
+
+test('normalizeRoutePath strips trailing slashes, duplicate slashes, query strings, and hashes', () => {
+  assert.equal(normalizeRoutePath('/'), '/');
+  assert.equal(normalizeRoutePath(''), '/');
+  assert.equal(normalizeRoutePath('///'), '/');
+  assert.equal(normalizeRoutePath('/about/'), '/about');
+  assert.equal(normalizeRoutePath('/portfolio///'), '/portfolio');
+  assert.equal(normalizeRoutePath('services/'), '/services');
+  assert.equal(normalizeRoutePath('/packages/?tier=pro#top'), '/packages');
+  assert.equal(normalizeRoutePath('/portfolio/casamento-no-cariri/'), '/portfolio/casamento-no-cariri');
+});
+
+test('normalizeInstagramUrl handles @handles, plain handles, full URLs, and rejects unsafe schemes', () => {
+  assert.equal(normalizeInstagramUrl('@midecoys'), 'https://instagram.com/midecoys');
+  assert.equal(normalizeInstagramUrl('midecoys'), 'https://instagram.com/midecoys');
+  assert.equal(normalizeInstagramUrl('https://instagram.com/midecoys'), 'https://instagram.com/midecoys');
+  assert.equal(normalizeInstagramUrl('https://www.instagram.com/midecoys/'), 'https://www.instagram.com/midecoys/');
+  assert.equal(normalizeInstagramUrl('instagram.com/midecoys'), 'https://instagram.com/midecoys');
+  assert.equal(normalizeInstagramUrl('www.instagram.com/midecoys'), 'https://instagram.com/midecoys');
+  assert.equal(normalizeInstagramUrl('   '), null);
+  assert.equal(normalizeInstagramUrl('javascript:alert(1)'), null);
+  assert.equal(normalizeInstagramUrl('data:text/html,hi'), null);
+});
+
+test('isSafeRedirectUrl permits safe http(s) and relative paths while blocking protocol-relative, script, and header-injection URLs', () => {
+  assert.equal(isSafeRedirectUrl('https://example.supabase.co/storage/v1/object/public/portfolio/img.webp'), true);
+  assert.equal(isSafeRedirectUrl('http://localhost:3000/uploads/img.jpg'), true);
+  assert.equal(isSafeRedirectUrl('/uploads/media/sample.webp'), true);
+  assert.equal(isSafeRedirectUrl(''), false);
+  assert.equal(isSafeRedirectUrl('   '), false);
+  assert.equal(isSafeRedirectUrl('//evil.example.com/phish'), false);
+  assert.equal(isSafeRedirectUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeRedirectUrl('data:text/html,<script>alert(1)</script>'), false);
+  assert.equal(isSafeRedirectUrl('https://example.com/ok\r\nSet-Cookie: bad=1'), false);
+  assert.equal(isSafeRedirectUrl('/uploads/ok\nLocation: https://evil.com'), false);
+});
+
+test('resolveDisplayCreatorName prevents former template name from showing when brand_name is customized', () => {
+  assert.equal(
+    resolveDisplayCreatorName({ creator_name: 'Davi Arraes', brand_name: 'mide.coys' }),
+    'mide.coys'
+  );
+  assert.equal(
+    resolveDisplayCreatorName({ creator_name: 'Mide Oluwaseun', brand_name: 'mide.coys' }),
+    'Mide Oluwaseun'
+  );
+  assert.equal(
+    resolveDisplayCreatorName({ creator_name: '', brand_name: 'mide.coys' }),
+    'mide.coys'
+  );
+  assert.equal(
+    resolveDisplayCreatorName({ creator_name: '', brand_name: '' }),
+    'Midecoys Photography'
+  );
+});
+
+test('resolvePageSeoTitle replaces legacy template brand names on subpages when brand_name is customized', () => {
+  assert.equal(
+    resolvePageSeoTitle('About · Davi Arraes Photography', 'mide.coys'),
+    'About · mide.coys'
+  );
+  assert.equal(
+    resolvePageSeoTitle('Portfolio · Davi Arraes Photography', 'mide.coys'),
+    'Portfolio · mide.coys'
+  );
+  assert.equal(
+    resolvePageSeoTitle('Custom Editorial Title', 'mide.coys'),
+    'Custom Editorial Title'
+  );
+});
+
+test('serializeInlineBootstrapJson safely escapes HTML/script closing tags and Unicode separators', () => {
+  const payload = {
+    headline: 'Hello </script><script>alert(1)</script> & more',
+    sep: 'line\u2028break\u2029here',
+  };
+  const serialized = serializeInlineBootstrapJson(payload);
+  assert.equal(serialized.includes('</script>'), false);
+  assert.equal(serialized.includes('<'), false);
+  assert.equal(serialized.includes('>'), false);
+  assert.equal(serialized.includes('&'), false);
+  assert.deepEqual(JSON.parse(serialized), payload);
+});
+
+
 
 

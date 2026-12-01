@@ -6,7 +6,7 @@ import { NavigationItem } from '../../types/database';
 import { useScrollProgress } from '../../hooks/useScrollProgress';
 import { MagneticButton } from '../motion/MagneticButton';
 import { transitions } from '../../lib/motion/transitions';
-import { sanitizeWhatsAppNumber } from '../../utils/logic';
+import { sanitizeWhatsAppNumber, normalizeRoutePath } from '../../utils/logic';
 
 export interface NavbarProps {
   brandName?: string;
@@ -98,6 +98,14 @@ export const Navbar: React.FC<NavbarProps> = ({
     onNavigate(path);
   };
 
+  const isLinkActive = (linkPath: string) => {
+    const trimmed = (linkPath || '').trim();
+    if (!trimmed || trimmed.includes('#') || /^https?:\/\//i.test(trimmed)) {
+      return false;
+    }
+    return normalizeRoutePath(currentPath) === normalizeRoutePath(trimmed);
+  };
+
   return (
     <>
       <motion.header
@@ -139,7 +147,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="hidden md:flex items-center gap-0.5 lg:gap-1.5 text-xs lg:text-sm font-medium text-[#A0A49B] min-w-0 overflow-x-auto no-scrollbar"
           >
             {navLinks.map((link) => {
-              const isActive = currentPath === link.path;
+              const isActive = isLinkActive(link.path);
               return (
                 <button
                   key={`${link.label}-${link.path}`}
@@ -284,7 +292,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     link.label.trim().toLowerCase() !== 'faq'
                 )
                 .map((link, idx) => {
-                  const isActive = currentPath === link.path;
+                  const isActive = isLinkActive(link.path);
                   return (
                     <motion.button
                       key={`${link.label}-${link.path}`}
@@ -350,15 +358,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </button>
                 )}
 
-                <a
-                  href={`https://wa.me/${sanitizeWhatsAppNumber(contactWhatsapp)}`}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="min-h-[44px] px-4 rounded-full bg-[#151813] border border-white/12 text-xs font-bold text-[#F6F7F3] hover:border-[#C5FF3D]/40 flex items-center justify-center gap-2 transition-colors min-w-0"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-[#C5FF3D] shrink-0" />
-                  <span className="truncate">WhatsApp · {contactWhatsapp}</span>
-                </a>
+                {sanitizeWhatsAppNumber(contactWhatsapp) && (
+                  <a
+                    href={`https://wa.me/${sanitizeWhatsAppNumber(contactWhatsapp)}`}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="min-h-[44px] px-4 rounded-full bg-[#151813] border border-white/12 text-xs font-bold text-[#F6F7F3] hover:border-[#C5FF3D]/40 flex items-center justify-center gap-2 transition-colors min-w-0"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-[#C5FF3D] shrink-0" />
+                    <span className="truncate">WhatsApp · {contactWhatsapp}</span>
+                  </a>
+                )}
               </div>
             </div>
           </motion.div>

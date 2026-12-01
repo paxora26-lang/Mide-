@@ -15,7 +15,7 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onOpenBookingModal }) => {
   const primaryLocation = (
     publicContent.settings.location ||
     publicContent.settings.contact_location_text ||
-    'Recife'
+    ''
   )
     .split('·')[0]
     .trim();
@@ -32,7 +32,9 @@ export const AboutPage: React.FC<AboutPageProps> = ({ onOpenBookingModal }) => {
           className="type-h1 text-[#F6F7F3]"
         />
         <p className="text-sm sm:text-lg text-[#A9AEA4] max-w-2xl leading-relaxed">
-          Based in {primaryLocation} and serving brands nationwide, we craft imagery and visual systems that elevate the perceived value of products, brands, and executives.
+          {primaryLocation
+            ? `Based in ${primaryLocation} and serving brands worldwide, we craft imagery and visual systems that elevate the perceived value of products, brands, and executives.`
+            : 'Serving brands and clients worldwide, we craft imagery and visual systems that elevate the perceived value of products, brands, and executives.'}
         </p>
       </div>
 
